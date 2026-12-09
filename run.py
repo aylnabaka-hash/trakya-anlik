@@ -1,0 +1,258 @@
+"""Trakya Anlık haber botu - ana çalıştırma dosyası.
+
+Kullanım:
+  python run.py                 # topla + yaz + doğrula + kart üret, önizleme dosyası oluştur (paylaşmaz)
+  python run.py --paylas        # aynısı + Instagram ve Facebook'a paylaş (otomatik çalışmada bu kullanılır)
+  python run.py --adet 5        # en fazla 5 aday haber işle
+  python run.py --sadece-topla  # yapay zekâ olmadan sadece haberleri topla (API anahtarı gerekmez)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+import config
+from card import kart_uret
+from collector import DATA_DIR, collect, mark_seen
+
+OUT_DIR = Path(__file__).parent / "onizleme"
+PAYLASIM_LOG = DATA_DIR / "paylasilanlar.json"
+TR = timezone(timedelta(hours=3))  # Türkiye saati (yaz/kış saati uygulaması yok)
+
+
+def _log_oku() -> list[dict]:
+    if PAYLASIM_LOG.exists():
+        return json.loads(PAYLASIM_LOG.read_text(encoding="utf-8"))
+    return []
+
+
+def _log_yaz(kayitlar: list[dict]) -> None:
+    DATA_DIR.mkdir(exist_ok=True)
+    sinir = (datetime.now(TR) - timedelta(days=30)).isoformat()
+    kayitlar = [k for k in kayitlar if k["at"] >= sinir]
+    PAYLASIM_LOG.write_text(json.dumps(kayitlar, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def son_24_saat(ek: bool | None = None) -> int:
+    """Son 24 saatteki gönderi sayısı. ek=False: normal hak, ek=True: acil ek hak, None: hepsi."""
+    sinir = (datetime.now(TR) - timedelta(hours=24)).isoformat()
+    return sum(1 for k in _log_oku() if k["at"] >= sinir and (ek is None or bool(k.get("ek")) == ek))
+
+
+def son_gonderiden_beri_dk() -> float:
+    kayitlar = _log_oku()
+    if not kayitlar:
+        return float("inf")
+    son = max(datetime.fromisoformat(k["at"]) for k in kayitlar)
+    return (datetime.now(TR) - son).total_seconds() / 60
+
+
+ACIL_KONTROL = DATA_DIR / "acil_kontrol.json"  # acil modunda "acil değil" denen haberler (tekrar sorulmasın)
+
+
+def _acil_kontrol_oku() -> dict:
+    if not ACIL_KONTROL.exists():
+        return {}
+    sinir = (datetime.now(TR) - timedelta(hours=24)).isoformat()
+    return {k: v for k, v in json.loads(ACIL_KONTROL.read_text(encoding="utf-8")).items() if v >= sinir}
+
+
+def _acil_kontrol_ekle(haber_id: str) -> None:
+    d = _acil_kontrol_oku()
+    d[haber_id] = datetime.now(TR).isoformat()
+    DATA_DIR.mkdir(exist_ok=True)
+    ACIL_KONTROL.write_text(json.dumps(d), encoding="utf-8")
+
+
+def acil_aday(metin: str) -> bool:
+    t = metin.replace("İ", "i").replace("I", "ı").lower()
+    return any(k in t for k in config.ACIL_ON_KELIMELER)
+
+
+def paylasim_modu() -> tuple[str, str]:
+    """('normal' | 'acil' | 'yok', açıklama). Normal hak yoksa sadece acil haber paylaşılabilir."""
+    saat = datetime.now(TR).hour
+    bas, bit = config.PAYLASIM_SAATLERI
+    engel = None
+    if not (bas <= saat < bit):
+        engel = f"paylaşım saatleri dışında ({bas:02d}:00-{bit:02d}:00)"
+    elif son_24_saat(ek=False) >= config.GUNLUK_PAYLASIM_LIMITI:
+        engel = f"günlük {config.GUNLUK_PAYLASIM_LIMITI} gönderi sınırı doldu"
+    elif (dk := son_gonderiden_beri_dk()) < config.PAYLASIM_ARALIGI_DK:
+        engel = f"son gönderiden bu yana {dk:.0f} dk geçti ({config.PAYLASIM_ARALIGI_DK} dk beklenmeli)"
+    if engel is None:
+        return "normal", ""
+    if son_24_saat(ek=True) >= config.ACIL_GUNLUK_EK:
+        return "yok", engel + "; acil ek hak da doldu"
+    return "acil", engel + "; sadece acil haberlere bakılacak"
+
+
+def kart_yap(h: dict, p: dict | None, stamp: str) -> Path:
+    baslik = p["gorsel_basligi"] if p else h["title"]
+    kategori = p["kategori"] if p else "diğer"
+    konum = (p["konum"] if p else "") or h["il"]
+    yol = OUT_DIR / "kartlar" / f"{stamp}_{h['id']}.jpg"
+    return kart_uret(baslik, kategori, konum, h["il"], yol)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--adet", type=int, default=config.MAX_POSTS_PER_RUN)
+    ap.add_argument("--sadece-topla", action="store_true")
+    ap.add_argument("--paylas", action="store_true")
+    args = ap.parse_args()
+
+    stamp = datetime.now(TR).strftime("%Y%m%d_%H%M")
+    hedef = 0
+    mod = "normal"
+    on_filtre = None
+    if args.paylas:
+        mod, aciklama = paylasim_modu()
+        if mod == "yok":
+            print(f"Paylaşım yapılmayacak: {aciklama}.")
+            return
+        if mod == "acil":
+            print(f"Normal paylaşım yok: {aciklama}.")
+            kontrol_edilen = _acil_kontrol_oku()
+            on_filtre = lambda h: h.id not in kontrol_edilen and acil_aday(f"{h.title} {h.summary}")
+        hedef = config.CALISMA_BASINA_PAYLASIM
+
+    print("Haberler toplanıyor...")
+    adet = min(args.adet, config.ACIL_MODU_ADET) if mod == "acil" else args.adet
+    haberler = collect(limit=adet, on_filtre=on_filtre)
+    if not haberler:
+        print("Yeni haber bulunamadı.")
+        return
+
+    sonuc: list[dict] = []
+    if args.sadece_topla:
+        for h in haberler:
+            s = {"haber": asdict(h), "paylasim": None}
+            s["kart"] = str(kart_yap(s["haber"], None, stamp))
+            sonuc.append(s)
+    else:
+        from rewriter import yaz_ve_dogrula  # .env dosyasını da yükler
+        if config.AI_PROVIDER == "gemini" and not os.environ.get("GEMINI_API_KEY"):
+            sys.exit("GEMINI_API_KEY bulunamadı. .env dosyasına ekleyin (bkz. .env.example) "
+                     "veya --sadece-topla ile çalıştırın.")
+        if args.paylas:
+            import facebook
+            import instagram
+            from instagram import caption_olustur, gorsel_yukle
+            ig_acik = bool(os.environ.get("IG_USER_ID") and os.environ.get("IG_ACCESS_TOKEN"))
+            fb_acik = facebook.aktif_mi()
+            if not (ig_acik or fb_acik):
+                sys.exit("Ne Instagram ne Facebook anahtarı tanımlı. .env dosyasını doldurun (bkz. KURULUM.md).")
+            print("Paylaşılacak yerler: " + ", ".join(
+                ad for ad, acik in (("Instagram", ig_acik), ("Facebook", fb_acik)) if acik))
+
+        print(f"\nYapay zekâ ile yazılıp doğrulanıyor ({config.AI_PROVIDER})...")
+        paylasilan = 0
+        log = _log_oku()
+        for h in haberler:
+            if args.paylas and paylasilan >= hedef:
+                break  # kalan haberler işlenmeden bekler, sonraki çalışmada değerlendirilir
+            try:
+                p, dog = yaz_ve_dogrula(h)
+            except Exception as e:  # tek haber hatası tüm çalışmayı durdurmasın
+                print(f"  ! yapay zekâ hatası: {h.title[:60]} -> {e}")
+                continue
+            s = {"haber": asdict(h), "paylasim": p.model_dump(),
+                 "dogrulama": dog.model_dump() if dog else None}
+            if p.uygun:
+                s["kart"] = str(kart_yap(s["haber"], s["paylasim"], stamp))
+                print(f"  ✓ {p.gorsel_basligi}")
+            else:
+                print(f"  ✗ {h.title[:60]} ({p.neden})")
+
+            if args.paylas and mod == "acil" and not (p.uygun and p.acil):
+                # Acil değil: normal hak açılınca değerlendirilsin diye "görüldü" sayılmaz,
+                # ama acil modunda tekrar yapay zekâya sorulmasın.
+                _acil_kontrol_ekle(h.id)
+                print("    (acil değil, normal sıraya bırakıldı)")
+                sonuc.append(s)
+                continue
+            if args.paylas:
+                if p.uygun:
+                    try:
+                        url = gorsel_yukle(Path(s["kart"]))
+                    except Exception as e:
+                        url = None
+                        s["hata"] = f"görsel yükleme: {e}"
+                        print(f"    ! görsel yükleme hatası: {e}")
+                    if url:
+                        caption = caption_olustur(p.aciklama, p.hashtagler)
+                        kayit = {"at": datetime.now(TR).isoformat(), "id": h.id, "baslik": p.gorsel_basligi,
+                                 "acil": p.acil, "ek": mod == "acil"}
+                        hatalar = []
+                        if ig_acik:
+                            try:
+                                kayit["medya"] = s["instagram_id"] = instagram.paylas(url, caption)
+                                print(f"    → Instagram'da yayınlandı (medya {kayit['medya']})")
+                            except Exception as e:
+                                hatalar.append(f"Instagram: {e}")
+                                print(f"    ! Instagram hatası: {e}")
+                        if fb_acik:
+                            try:
+                                kayit["fb_post"] = s["facebook_id"] = facebook.paylas(url, caption)
+                                print(f"    → Facebook'ta yayınlandı (gönderi {kayit['fb_post']})")
+                            except Exception as e:
+                                hatalar.append(f"Facebook: {e}")
+                                print(f"    ! Facebook hatası: {e}")
+                        if hatalar:
+                            s["hata"] = " | ".join(hatalar)
+                        if "medya" in kayit or "fb_post" in kayit:
+                            paylasilan += 1
+                            log.append(kayit)
+                            _log_yaz(log)
+                mark_seen([h])  # işlenen haber tekrar değerlendirilmesin
+            sonuc.append(s)
+        if args.paylas:
+            print(f"\nBu çalışmada {paylasilan} gönderi paylaşıldı (son 24 saat: {son_24_saat(ek=False)} normal"
+                  f" + {son_24_saat(ek=True)} acil ek).")
+
+    _onizleme_yaz(sonuc, stamp)
+
+
+def _onizleme_yaz(sonuc: list[dict], stamp: str) -> None:
+    OUT_DIR.mkdir(exist_ok=True)
+    (OUT_DIR / f"onizleme_{stamp}.json").write_text(
+        json.dumps(sonuc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    md = [f"# Önizleme - {datetime.now(TR):%d.%m.%Y %H:%M}\n"]
+    for i, s in enumerate(sonuc, 1):
+        h, p = s["haber"], s["paylasim"]
+        md.append(f"## {i}. {h['title']}\n")
+        md.append(f"*Kaynak: {h['source']} — {h['url']}*\n")
+        if s.get("kart"):
+            md.append(f"![kart](kartlar/{Path(s['kart']).name})\n")
+        if p is None:
+            md.append(h["text"][:600] + "...\n")
+        elif not p["uygun"]:
+            md.append(f"**Paylaşılmayacak:** {p['neden']}\n")
+        else:
+            acil_etiket = " — ACİL" if p.get("acil") else ""
+            md.append(f"**Kategori:** {p['kategori']}{acil_etiket}  \n**Konum:** {p['konum']}\n")
+            md.append(p["aciklama"] + "\n")
+            md.append(" ".join(p["hashtagler"]) + "\n")
+            if s.get("instagram_id"):
+                md.append(f"**Instagram'da yayınlandı** (medya {s['instagram_id']})\n")
+            if s.get("facebook_id"):
+                md.append(f"**Facebook'ta yayınlandı** (gönderi {s['facebook_id']})\n")
+            if s.get("hata"):
+                md.append(f"**Paylaşım hatası:** {s['hata']}\n")
+        md.append("---\n")
+    md_path = OUT_DIR / f"onizleme_{stamp}.md"
+    md_path.write_text("\n".join(md), encoding="utf-8")
+    print(f"\nÖnizleme hazır: {md_path}")
+
+
+if __name__ == "__main__":
+    main()

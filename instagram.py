@@ -1,0 +1,185 @@
+"""Instagram'a paylaşım.
+
+İki tür anahtarla çalışır:
+  - Meta işletme portföyündeki sistem kullanıcısı anahtarı (EAA...): süresiz, graph.facebook.com.
+    Yeni uygulamalar için tek yol bu. Kurulum: python facebook.py --sistem-kurulum
+  - Instagram Login anahtarı (IG...): 60 gün geçerli, graph.instagram.com (eski uygulamalar).
+
+Gerekli ortam değişkenleri (.env veya GitHub Secrets):
+  IG_USER_ID       Instagram profesyonel hesabın kimliği
+  IG_ACCESS_TOKEN  Sistem kullanıcısı anahtarı (süresiz) veya Instagram Login anahtarı (60 gün)
+  GITHUB_TOKEN     Kart görselini herkese açık depoya yüklemek için
+  GITHUB_REPO      "kullanici/depo" (GitHub Actions'ta otomatik: GITHUB_REPOSITORY)
+
+Komutlar:
+  python instagram.py --hesap         # anahtar doğru mu, IG_USER_ID nedir
+  python instagram.py --kota          # son 24 saatte kaç paylaşım yapıldı
+  python instagram.py --token-yenile  # erişim anahtarını 60 gün uzatır, yenisini yazdırır
+"""
+from __future__ import annotations
+
+import base64
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+import requests
+from dotenv import load_dotenv
+
+import config
+
+load_dotenv()
+
+IG_HOST_INSTAGRAM = f"https://graph.instagram.com/{config.GRAPH_API_VERSION}"
+IG_HOST_FACEBOOK = f"https://graph.facebook.com/{config.GRAPH_API_VERSION}"
+
+
+def _host() -> str:
+    """Instagram Login anahtarları "IG" ile başlar ve graph.instagram.com'a gider.
+    Meta işletme portföyündeki sistem kullanıcısı anahtarları ("EAA...") graph.facebook.com'a gider;
+    yeni uygulamalarda Instagram Login kapalı olduğu için varsayılan yol budur."""
+    return IG_HOST_INSTAGRAM if os.environ.get("IG_ACCESS_TOKEN", "").startswith("IG") else IG_HOST_FACEBOOK
+CAPTION_MAX = 2200
+HASHTAG_MAX = 30
+
+
+class InstagramHatasi(RuntimeError):
+    pass
+
+
+def _env(ad: str) -> str:
+    deger = os.environ.get(ad)
+    if not deger:
+        raise InstagramHatasi(f"{ad} tanımlı değil (.env dosyasına veya GitHub Secrets'a ekleyin).")
+    return deger
+
+
+def _kontrol(r: requests.Response) -> dict:
+    try:
+        veri = r.json()
+    except ValueError:
+        raise InstagramHatasi(f"HTTP {r.status_code}: {r.text[:300]}")
+    if r.status_code >= 400 or "error" in veri:
+        hata = veri.get("error", {})
+        raise InstagramHatasi(f"HTTP {r.status_code}: {hata.get('message', veri)}")
+    return veri
+
+
+# ---------------------------------------------------------------------------
+# Görseli herkese açık bir adrese koy (Instagram görseli bu adresten indirir)
+# ---------------------------------------------------------------------------
+def gorsel_yukle(dosya: Path) -> str:
+    """Kartı GitHub deposuna yükler, herkese açık ham (raw) adresini döndürür.
+    Depo herkese açık (public) olmalı."""
+    token = _env("GITHUB_TOKEN")
+    repo = os.environ.get("GITHUB_REPO") or _env("GITHUB_REPOSITORY")
+    dal = config.GORSEL_DALI
+    yol = f"kartlar/{dosya.name}"
+    r = requests.put(
+        f"https://api.github.com/repos/{repo}/contents/{yol}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        json={
+            "message": f"kart: {dosya.name}",
+            "content": base64.b64encode(dosya.read_bytes()).decode(),
+            "branch": dal,
+        },
+        timeout=60,
+    )
+    if r.status_code not in (200, 201):
+        raise InstagramHatasi(f"GitHub yükleme hatası {r.status_code}: {r.text[:300]}")
+    return f"https://raw.githubusercontent.com/{repo}/{dal}/{yol}"
+
+
+# ---------------------------------------------------------------------------
+# Paylaşım
+# ---------------------------------------------------------------------------
+def caption_olustur(aciklama: str, hashtagler: list[str]) -> str:
+    etiketler = []
+    for ham in hashtagler + [config.MARKA_HASHTAG]:
+        # Model bazen "#etiket fazla kelime" gibi bozuk öğe döndürüyor:
+        # yalnızca ilk sözcüğü al, harf/rakam/_ dışını at.
+        parcalar = ham.replace(",", " ").strip().lstrip("#").split()
+        if not parcalar:
+            continue
+        govde = re.sub(r"[^\w]", "", parcalar[0].lstrip("#"))
+        if not govde:
+            continue
+        h = "#" + govde
+        if h.lower() not in (e.lower() for e in etiketler):
+            etiketler.append(h)
+    etiket_satiri = " ".join(etiketler[:HASHTAG_MAX])
+    metin = aciklama.strip()
+    alan = CAPTION_MAX - len(etiket_satiri) - 2
+    if len(metin) > alan:
+        metin = metin[: alan - 1].rstrip() + "…"
+    return f"{metin}\n\n{etiket_satiri}"
+
+
+def paylas(gorsel_url: str, caption: str) -> str:
+    """Tek görselli gönderi paylaşır, Instagram medya kimliğini döndürür."""
+    ig_id, token = _env("IG_USER_ID"), _env("IG_ACCESS_TOKEN")
+
+    # 1) Kapsayıcı oluştur
+    veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media",
+                                  data={"image_url": gorsel_url, "caption": caption, "access_token": token},
+                                  timeout=60))
+    kapsayici = veri["id"]
+
+    # 2) Hazır olmasını bekle (Meta en fazla 5 dakika beklemeyi öneriyor)
+    for _ in range(30):
+        durum = _kontrol(requests.get(f"{_host()}/{kapsayici}",
+                                      params={"fields": "status_code", "access_token": token},
+                                      timeout=30)).get("status_code")
+        if durum == "FINISHED":
+            break
+        if durum in ("ERROR", "EXPIRED"):
+            raise InstagramHatasi(f"Kapsayıcı durumu: {durum}")
+        time.sleep(10)
+    else:
+        raise InstagramHatasi("Kapsayıcı 5 dakikada hazır olmadı.")
+
+    # 3) Yayınla
+    veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media_publish",
+                                  data={"creation_id": kapsayici, "access_token": token}, timeout=60))
+    return veri["id"]
+
+
+def kota() -> dict:
+    ig_id, token = _env("IG_USER_ID"), _env("IG_ACCESS_TOKEN")
+    return _kontrol(requests.get(f"{_host()}/{ig_id}/content_publishing_limit",
+                                 params={"fields": "quota_usage,config", "access_token": token}, timeout=30))
+
+
+def token_yenile() -> dict:
+    """Uzun ömürlü anahtarı 60 gün uzatır (anahtar en az 24 saatlik olmalı)."""
+    return _kontrol(requests.get("https://graph.instagram.com/refresh_access_token",
+                                 params={"grant_type": "ig_refresh_token",
+                                         "access_token": _env("IG_ACCESS_TOKEN")}, timeout=30))
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sistem = _host() == IG_HOST_FACEBOOK
+    if "--hesap" in sys.argv:  # anahtarın hangi hesaba ait olduğunu ve IG_USER_ID'yi gösterir
+        if sistem:
+            ig_id = _env("IG_USER_ID")
+            print(_kontrol(requests.get(f"{_host()}/{ig_id}", params={"fields": "id,username,name",
+                                                                      "access_token": _env("IG_ACCESS_TOKEN")},
+                                        timeout=30)))
+        else:
+            print(_kontrol(requests.get(f"{_host()}/me", params={"fields": "user_id,username,account_type",
+                                                                  "access_token": _env("IG_ACCESS_TOKEN")},
+                                        timeout=30)))
+    elif "--kota" in sys.argv:
+        print(kota())
+    elif "--token-yenile" in sys.argv and sistem:
+        print("Sistem kullanıcısı anahtarının süresi dolmaz, yenilemeye gerek yok.")
+    elif "--token-yenile" in sys.argv:
+        v = token_yenile()
+        print(f"Yeni anahtar ({v.get('expires_in', 0) // 86400} gün geçerli). "
+              f".env dosyasındaki / GitHub Secrets'taki IG_ACCESS_TOKEN değerini bununla değiştirin:\n"
+              f"{v['access_token']}")
+    else:
+        print(__doc__)

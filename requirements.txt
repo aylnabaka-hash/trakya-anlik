@@ -1,0 +1,10 @@
+feedparser
+trafilatura
+googlenewsdecoder
+google-genai
+anthropic
+python-dotenv
+pydantic
+numpy
+scipy
+pillow
