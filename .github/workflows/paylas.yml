@@ -1,0 +1,61 @@
+name: Trakya Anlık otomatik paylaşım
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # her 15 dakikada bir (GitHub yoğunken birkaç dakika gecikebilir)
+  workflow_dispatch: {}      # Actions sekmesinden elle çalıştırmak için
+
+permissions:
+  contents: write            # kart görsellerini ve durum dosyalarını depoya yazmak için
+
+concurrency:
+  group: paylasim            # aynı anda iki çalışma olmasın
+  cancel-in-progress: false
+
+jobs:
+  paylas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Paketleri kur
+        run: pip install -r requirements.txt
+
+      - name: Haberleri topla ve paylaş
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          IG_USER_ID: "17841409077547390"     # @trakyanlik (gizli değil)
+          FB_PAGE_ID: "1490989984098770"      # Trakya Anlık Facebook Sayfası (gizli değil)
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: python run.py --paylas
+
+      - name: Durumu kaydet ve eski kartları temizle
+        if: always()
+        run: |
+          git config user.name "trakya-anlik-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase --autostash --quiet || true
+          # Instagram ve Facebook görseli paylaşırken kendi sunucularına kopyalar; 3 günden eski kartlar silinebilir.
+          sinir=$(date -u -d '3 days ago' +%Y%m%d)
+          for f in kartlar/*.jpg; do
+            [ -e "$f" ] || continue
+            ad=$(basename "$f"); tarih=${ad:0:8}
+            if ! [[ "$tarih" =~ ^[0-9]{8}$ ]] || [ "$tarih" -lt "$sinir" ]; then git rm -q "$f"; fi
+          done
+          git add data/
+          if git diff --cached --quiet; then echo "Değişiklik yok."; exit 0; fi
+          git commit -q -m "durum güncellendi"
+          for i in 1 2 3; do
+            git pull --rebase --autostash --quiet && git push --quiet && exit 0
+            sleep 5
+          done
+          echo "Durum kaydedilemedi" && exit 1
