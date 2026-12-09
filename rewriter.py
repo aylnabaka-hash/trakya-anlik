@@ -67,21 +67,59 @@ def _user_prompt(h: Haber) -> str:
     )
 
 
+_gemini_model: str | None = None   # ayardaki model kapatılmışsa bu çalışmada yerine geçen model
+
+
+def _yedek_gemini_modelleri(client, haric: set[str]) -> list[str]:
+    """Google'ın listesindeki standart Flash modelleri, en yeniden eskiye."""
+    import re as _re
+    adaylar = []
+    for m in client.models.list():
+        ad = m.name.removeprefix("models/")
+        eslesme = _re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash", ad)
+        if eslesme and ad not in haric and "generateContent" in (m.supported_actions or []):
+            adaylar.append((float(eslesme.group(1)), ad))
+    return [ad for _, ad in sorted(adaylar, reverse=True)]
+
+
 def _gemini(system: str, prompt: str, schema, temperature: float):
+    global _gemini_model
     from google import genai
-    from google.genai import types
+    from google.genai import errors, types
 
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    resp = client.models.generate_content(
-        model=config.GEMINI_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system,
-            response_mime_type="application/json",
-            response_schema=schema,
-            temperature=temperature,
-        ),
+    ayar = types.GenerateContentConfig(
+        system_instruction=system,
+        response_mime_type="application/json",
+        response_schema=schema,
+        temperature=temperature,
     )
+    sira = [_gemini_model or config.GEMINI_MODEL]
+    denenen: set[str] = set()
+    son_hata = None
+    ana_kapali = False
+    while sira and len(denenen) < 4:
+        model = sira.pop(0)
+        denenen.add(model)
+        try:
+            resp = client.models.generate_content(model=model, contents=prompt, config=ayar)
+            break
+        except errors.ClientError as e:      # 404: model kapatılmış
+            if getattr(e, "code", None) != 404:
+                raise
+            print(f"  ! '{model}' artık kullanılamıyor; yedek model deneniyor "
+                  f"(config.py içindeki GEMINI_MODEL güncellenebilir).")
+            son_hata = e
+            ana_kapali = True
+        except errors.ServerError as e:      # 503: model o an yoğun
+            print(f"  ! '{model}' şu an yoğun; başka bir model deneniyor.")
+            son_hata = e
+        if not sira:
+            sira = _yedek_gemini_modelleri(client, denenen)
+    else:
+        raise son_hata
+    if ana_kapali:
+        _gemini_model = model   # sonraki haberlerde doğrudan çalışan modeli kullan
     if resp.parsed is not None:
         return resp.parsed
     return schema.model_validate(json.loads(resp.text))
