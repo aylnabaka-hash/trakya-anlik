@@ -106,3 +106,5 @@ ACIL_ON_KELIMELER = [
 PAYLASIM_SAATLERI = (7, 24)   # sadece bu saatler arasında paylaş (07:00-24:00, Türkiye saati)
 GORSEL_DALI = "main"          # kart görsellerinin yükleneceği GitHub dalı
 FACEBOOK_PAYLAS = True        # Facebook Sayfasına da paylaş (FB_PAGE_ID ve FB_PAGE_TOKEN tanımlıysa)
+KARUSEL = True                # gönderiyi kaydırmalı paylaş: 1. görsel başlık kartı, sonrakiler haber metni
+KARUSEL_MAX_METIN_SAYFA = 3   # başlık kartından sonra en fazla kaç metin sayfası (fazlası açıklamada kalır)

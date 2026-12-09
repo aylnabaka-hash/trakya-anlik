@@ -25,6 +25,8 @@ Anahtarsız deneme (sadece haber toplar):
 - `YAZIM_TARZI`: sayfanın dili/tonu
 - `AI_PROVIDER`: `"gemini"` (ücretsiz) veya `"claude"`
 - `GUNLUK_PAYLASIM_LIMITI`, `PAYLASIM_ARALIGI_DK`, `PAYLASIM_SAATLERI`: günde en fazla 15, arada en az 60 dk, 07:00-24:00
+- `KARUSEL`, `KARUSEL_MAX_METIN_SAYFA`: gönderi kaydırmalı paylaşılır (1. görsel başlık kartı, sonraki en fazla 3 görsel haber metni). `False` yapılırsa tek görsel.
+- Gemini ücretsiz kotası model başına günde ~20 istek; bir modelin kotası dolunca sistem kendiliğinden diğer Flash / Flash-Lite modellerine geçer.
 - `ACIL_GUNLUK_EK`: acil haberler (deprem, can kayıplı kaza, okul tatili...) bu sınırları beklemeden, günde en fazla 4 ek gönderi
 
 ## Dosyalar

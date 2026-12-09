@@ -21,6 +21,7 @@ Komutlar:
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -71,6 +72,24 @@ def paylas(gorsel_url: str, metin: str) -> str:
                                         "access_token": _env("FB_PAGE_TOKEN")},
                                   timeout=90))
     return veri.get("post_id") or veri["id"]
+
+
+def paylas_coklu(gorsel_urller: list[str], metin: str) -> str:
+    """Sayfaya çok fotoğraflı (kaydırmalı) gönderi atar. Tek görselde normal paylaşır."""
+    if len(gorsel_urller) < 2:
+        return paylas(gorsel_urller[0], metin)
+    sayfa, token = _env("FB_PAGE_ID"), _env("FB_PAGE_TOKEN")
+    fotolar = []
+    for url in gorsel_urller:  # önce yayınlanmamış fotoğraf olarak yükle
+        veri = _kontrol(requests.post(f"{FB_HOST}/{sayfa}/photos",
+                                      data={"url": url, "published": "false", "access_token": token},
+                                      timeout=90))
+        fotolar.append(veri["id"])
+    data = {"message": metin, "published": "true", "access_token": token}
+    for i, fid in enumerate(fotolar):
+        data[f"attached_media[{i}]"] = json.dumps({"media_fbid": fid})
+    veri = _kontrol(requests.post(f"{FB_HOST}/{sayfa}/feed", data=data, timeout=90))
+    return veri["id"]
 
 
 def _env_yaz(degerler: dict[str, str]) -> None:

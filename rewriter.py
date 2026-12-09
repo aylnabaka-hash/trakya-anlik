@@ -67,23 +67,31 @@ def _user_prompt(h: Haber) -> str:
     )
 
 
-_gemini_model: str | None = None   # ayardaki model kapatılmışsa bu çalışmada yerine geçen model
+_gemini_kullanilamaz: set[str] = set()   # bu çalışmada kapalı (404) veya kotası dolu (429) modeller
+_gemini_liste: list[str] | None = None
 
 
-def _yedek_gemini_modelleri(client, haric: set[str]) -> list[str]:
-    """Google'ın listesindeki standart Flash modelleri, en yeniden eskiye."""
-    import re as _re
-    adaylar = []
-    for m in client.models.list():
-        ad = m.name.removeprefix("models/")
-        eslesme = _re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash", ad)
-        if eslesme and ad not in haric and "generateContent" in (m.supported_actions or []):
-            adaylar.append((float(eslesme.group(1)), ad))
-    return [ad for _, ad in sorted(adaylar, reverse=True)]
+class KotaDoldu(RuntimeError):
+    """Bütün Gemini modellerinin ücretsiz kotası doldu; kalan haberler sonraki çalışmaya kalır."""
+
+
+def _yedek_gemini_modelleri(client) -> list[str]:
+    """Google'ın listesindeki Flash modelleri: önce standart Flash'lar, sonra Flash-Lite'lar, en yeniden eskiye.
+    Ücretsiz kota her model için ayrı olduğundan, biri dolunca diğerine geçmek günlük kapasiteyi artırır."""
+    global _gemini_liste
+    if _gemini_liste is None:
+        import re as _re
+        adaylar = []
+        for m in client.models.list():
+            ad = m.name.removeprefix("models/")
+            eslesme = _re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash(-lite)?", ad)
+            if eslesme and "generateContent" in (m.supported_actions or []):
+                adaylar.append((eslesme.group(2) is None, float(eslesme.group(1)), ad))
+        _gemini_liste = [ad for *_, ad in sorted(adaylar, reverse=True)]
+    return _gemini_liste
 
 
 def _gemini(system: str, prompt: str, schema, temperature: float):
-    global _gemini_model
     from google import genai
     from google.genai import errors, types
 
@@ -94,32 +102,42 @@ def _gemini(system: str, prompt: str, schema, temperature: float):
         response_schema=schema,
         temperature=temperature,
     )
-    sira = [_gemini_model or config.GEMINI_MODEL]
+    sira = [config.GEMINI_MODEL] if config.GEMINI_MODEL not in _gemini_kullanilamaz else []
     denenen: set[str] = set()
-    son_hata = None
-    ana_kapali = False
-    while sira and len(denenen) < 4:
+    son_hata: Exception | None = None
+    yedekler_eklendi = False
+    resp = None
+    while len(denenen) < 10:
+        if not sira:
+            if yedekler_eklendi:
+                break
+            sira = [m for m in _yedek_gemini_modelleri(client) if m not in _gemini_kullanilamaz | denenen]
+            yedekler_eklendi = True
+            if not sira:
+                break
         model = sira.pop(0)
         denenen.add(model)
         try:
             resp = client.models.generate_content(model=model, contents=prompt, config=ayar)
             break
-        except errors.ClientError as e:      # 404: model kapatılmış
-            if getattr(e, "code", None) != 404:
+        except errors.ClientError as e:
+            kod = getattr(e, "code", None)
+            if kod == 404:
+                print(f"  ! '{model}' artık kullanılamıyor; yedek model deneniyor "
+                      f"(config.py içindeki GEMINI_MODEL güncellenebilir).")
+            elif kod == 429:
+                print(f"  ! '{model}' kotası dolu; başka bir model deneniyor.")
+            else:
                 raise
-            print(f"  ! '{model}' artık kullanılamıyor; yedek model deneniyor "
-                  f"(config.py içindeki GEMINI_MODEL güncellenebilir).")
+            _gemini_kullanilamaz.add(model)
             son_hata = e
-            ana_kapali = True
         except errors.ServerError as e:      # 503: model o an yoğun
             print(f"  ! '{model}' şu an yoğun; başka bir model deneniyor.")
             son_hata = e
-        if not sira:
-            sira = _yedek_gemini_modelleri(client, denenen)
-    else:
+    if resp is None:
+        if son_hata is None or getattr(son_hata, "code", None) == 429:
+            raise KotaDoldu("Tüm Gemini modellerinin ücretsiz kotası doldu (her gün Türkiye saatiyle ~10:00-11:00 arası yenilenir).")
         raise son_hata
-    if ana_kapali:
-        _gemini_model = model   # sonraki haberlerde doğrudan çalışan modeli kullan
     if resp.parsed is not None:
         return resp.parsed
     return schema.model_validate(json.loads(resp.text))

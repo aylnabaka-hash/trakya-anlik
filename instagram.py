@@ -117,33 +117,54 @@ def caption_olustur(aciklama: str, hashtagler: list[str]) -> str:
     return f"{metin}\n\n{etiket_satiri}"
 
 
-def paylas(gorsel_url: str, caption: str) -> str:
-    """Tek görselli gönderi paylaşır, Instagram medya kimliğini döndürür."""
-    ig_id, token = _env("IG_USER_ID"), _env("IG_ACCESS_TOKEN")
-
-    # 1) Kapsayıcı oluştur
-    veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media",
-                                  data={"image_url": gorsel_url, "caption": caption, "access_token": token},
-                                  timeout=60))
-    kapsayici = veri["id"]
-
-    # 2) Hazır olmasını bekle (Meta en fazla 5 dakika beklemeyi öneriyor)
-    for _ in range(30):
+def _hazir_bekle(kapsayici: str, token: str) -> None:
+    """Kapsayıcının işlenmesini bekler (Meta en fazla 5 dakika beklemeyi öneriyor)."""
+    for _ in range(60):
         durum = _kontrol(requests.get(f"{_host()}/{kapsayici}",
                                       params={"fields": "status_code", "access_token": token},
                                       timeout=30)).get("status_code")
         if durum == "FINISHED":
-            break
+            return
         if durum in ("ERROR", "EXPIRED"):
             raise InstagramHatasi(f"Kapsayıcı durumu: {durum}")
-        time.sleep(10)
-    else:
-        raise InstagramHatasi("Kapsayıcı 5 dakikada hazır olmadı.")
+        time.sleep(5)
+    raise InstagramHatasi("Kapsayıcı 5 dakikada hazır olmadı.")
 
-    # 3) Yayınla
+
+def _yayinla(kapsayici: str, ig_id: str, token: str) -> str:
     veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media_publish",
                                   data={"creation_id": kapsayici, "access_token": token}, timeout=60))
     return veri["id"]
+
+
+def paylas(gorsel_url: str, caption: str) -> str:
+    """Tek görselli gönderi paylaşır, Instagram medya kimliğini döndürür."""
+    ig_id, token = _env("IG_USER_ID"), _env("IG_ACCESS_TOKEN")
+    veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media",
+                                  data={"image_url": gorsel_url, "caption": caption, "access_token": token},
+                                  timeout=60))
+    _hazir_bekle(veri["id"], token)
+    return _yayinla(veri["id"], ig_id, token)
+
+
+def paylas_karusel(gorsel_urller: list[str], caption: str) -> str:
+    """Kaydırmalı gönderi (2-10 görsel) paylaşır, medya kimliğini döndürür. Tek görselde normal paylaşır."""
+    if len(gorsel_urller) < 2:
+        return paylas(gorsel_urller[0], caption)
+    ig_id, token = _env("IG_USER_ID"), _env("IG_ACCESS_TOKEN")
+    cocuklar = []
+    for url in gorsel_urller[:10]:
+        veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media",
+                                      data={"image_url": url, "is_carousel_item": "true", "access_token": token},
+                                      timeout=60))
+        cocuklar.append(veri["id"])
+    for c in cocuklar:
+        _hazir_bekle(c, token)
+    veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media",
+                                  data={"media_type": "CAROUSEL", "children": ",".join(cocuklar),
+                                        "caption": caption, "access_token": token}, timeout=60))
+    _hazir_bekle(veri["id"], token)
+    return _yayinla(veri["id"], ig_id, token)
 
 
 def kota() -> dict:

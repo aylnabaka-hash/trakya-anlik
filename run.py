@@ -19,7 +19,7 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 
 import config
-from card import kart_uret
+from card import kart_uret, metin_sayfalari
 from collector import DATA_DIR, collect, mark_seen
 
 OUT_DIR = Path(__file__).parent / "onizleme"
@@ -94,12 +94,31 @@ def paylasim_modu() -> tuple[str, str]:
     return "acil", engel + "; sadece acil haberlere bakılacak"
 
 
-def kart_yap(h: dict, p: dict | None, stamp: str) -> Path:
+def kart_yap(h: dict, p: dict | None, stamp: str) -> list[Path]:
+    """Başlık kartı + (karusel açıksa) haber metni sayfaları. İlk öğe her zaman başlık kartıdır."""
     baslik = p["gorsel_basligi"] if p else h["title"]
     kategori = p["kategori"] if p else "diğer"
     konum = (p["konum"] if p else "") or h["il"]
-    yol = OUT_DIR / "kartlar" / f"{stamp}_{h['id']}.jpg"
-    return kart_uret(baslik, kategori, konum, h["il"], yol)
+    kok = OUT_DIR / "kartlar" / f"{stamp}_{h['id']}"
+    sayfalar: list[Path] = []
+    if config.KARUSEL and p and p.get("aciklama"):
+        try:
+            sayfalar = metin_sayfalari(baslik, p["aciklama"], kategori, kok)
+        except Exception as e:  # metin sayfası üretilemezse tek görselle devam
+            print(f"    ! metin sayfası üretilemedi: {e}")
+    alt = "Kaydır, haberin detayını oku" if sayfalar else "Haberin detayı açıklamada"
+    kapak = kart_uret(baslik, kategori, konum, h["il"], kok.with_suffix(".jpg"), alt_yazi=alt)
+    return [kapak, *sayfalar]
+
+
+def _tek_ya_da_karusel(karusel_fn, tek_fn, urller: list[str], caption: str, ad: str) -> str:
+    """Kaydırmalı paylaşmayı dener; olmazsa yalnızca başlık kartıyla paylaşır (haber kaybolmasın)."""
+    if len(urller) > 1:
+        try:
+            return karusel_fn(urller, caption)
+        except Exception as e:
+            print(f"    ! {ad} kaydırmalı paylaşım hatası, tek görselle deneniyor: {e}")
+    return tek_fn(urller[0], caption)
 
 
 def main() -> None:
@@ -135,7 +154,8 @@ def main() -> None:
     if args.sadece_topla:
         for h in haberler:
             s = {"haber": asdict(h), "paylasim": None}
-            s["kart"] = str(kart_yap(s["haber"], None, stamp))
+            s["kartlar"] = [str(k) for k in kart_yap(s["haber"], None, stamp)]
+            s["kart"] = s["kartlar"][0]
             sonuc.append(s)
     else:
         from rewriter import yaz_ve_dogrula  # .env dosyasını da yükler
@@ -162,12 +182,16 @@ def main() -> None:
             try:
                 p, dog = yaz_ve_dogrula(h)
             except Exception as e:  # tek haber hatası tüm çalışmayı durdurmasın
+                if type(e).__name__ == "KotaDoldu":
+                    print(f"  ! {e} Kalan haberler sonraki çalışmaya kaldı.")
+                    break
                 print(f"  ! yapay zekâ hatası: {h.title[:60]} -> {e}")
                 continue
             s = {"haber": asdict(h), "paylasim": p.model_dump(),
                  "dogrulama": dog.model_dump() if dog else None}
             if p.uygun:
-                s["kart"] = str(kart_yap(s["haber"], s["paylasim"], stamp))
+                s["kartlar"] = [str(k) for k in kart_yap(s["haber"], s["paylasim"], stamp)]
+                s["kart"] = s["kartlar"][0]
                 print(f"  ✓ {p.gorsel_basligi}")
             else:
                 print(f"  ✗ {h.title[:60]} ({p.neden})")
@@ -181,12 +205,16 @@ def main() -> None:
                 continue
             if args.paylas:
                 if p.uygun:
-                    try:
-                        url = gorsel_yukle(Path(s["kart"]))
-                    except Exception as e:
-                        url = None
-                        s["hata"] = f"görsel yükleme: {e}"
-                        print(f"    ! görsel yükleme hatası: {e}")
+                    urller: list[str] = []
+                    for i, k in enumerate(s["kartlar"]):
+                        try:
+                            urller.append(gorsel_yukle(Path(k)))
+                        except Exception as e:
+                            print(f"    ! görsel yükleme hatası ({Path(k).name}): {e}")
+                            if i == 0:  # başlık kartı yüklenemezse paylaşım yapılmaz
+                                s["hata"] = f"görsel yükleme: {e}"
+                            break  # metin sayfası yüklenemezse eldekilerle devam
+                    url = urller[0] if urller else None
                     if url:
                         caption = caption_olustur(p.aciklama, p.hashtagler)
                         kayit = {"at": datetime.now(TR).isoformat(), "id": h.id, "baslik": p.gorsel_basligi,
@@ -194,14 +222,16 @@ def main() -> None:
                         hatalar = []
                         if ig_acik:
                             try:
-                                kayit["medya"] = s["instagram_id"] = instagram.paylas(url, caption)
+                                kayit["medya"] = s["instagram_id"] = _tek_ya_da_karusel(
+                                    instagram.paylas_karusel, instagram.paylas, urller, caption, "Instagram")
                                 print(f"    → Instagram'da yayınlandı (medya {kayit['medya']})")
                             except Exception as e:
                                 hatalar.append(f"Instagram: {e}")
                                 print(f"    ! Instagram hatası: {e}")
                         if fb_acik:
                             try:
-                                kayit["fb_post"] = s["facebook_id"] = facebook.paylas(url, caption)
+                                kayit["fb_post"] = s["facebook_id"] = _tek_ya_da_karusel(
+                                    facebook.paylas_coklu, facebook.paylas, urller, caption, "Facebook")
                                 print(f"    → Facebook'ta yayınlandı (gönderi {kayit['fb_post']})")
                             except Exception as e:
                                 hatalar.append(f"Facebook: {e}")
@@ -231,8 +261,8 @@ def _onizleme_yaz(sonuc: list[dict], stamp: str) -> None:
         h, p = s["haber"], s["paylasim"]
         md.append(f"## {i}. {h['title']}\n")
         md.append(f"*Kaynak: {h['source']} — {h['url']}*\n")
-        if s.get("kart"):
-            md.append(f"![kart](kartlar/{Path(s['kart']).name})\n")
+        for k in s.get("kartlar") or ([s["kart"]] if s.get("kart") else []):
+            md.append(f"![kart](kartlar/{Path(k).name})\n")
         if p is None:
             md.append(h["text"][:600] + "...\n")
         elif not p["uygun"]:

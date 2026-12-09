@@ -1,6 +1,7 @@
 """Trakya Anlık haber kartı üreticisi (Instagram 4:5, 1080x1350)."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -113,7 +114,7 @@ def _pin(d: ImageDraw.ImageDraw, x: int, y: int, boy: int, renk) -> None:
 
 
 def kart_uret(baslik: str, kategori: str, konum: str, il: str, cikti: Path,
-              tarih: datetime | None = None) -> Path:
+              tarih: datetime | None = None, alt_yazi: str = "Haberin detayı açıklamada") -> Path:
     tarih = tarih or datetime.now()
     vurgu, vurgu_yazi = KATEGORI_RENK.get(kategori, KATEGORI_RENK["diğer"])
 
@@ -191,17 +192,194 @@ def kart_uret(baslik: str, kategori: str, konum: str, il: str, cikti: Path,
     d.rectangle([0, (H - 120) * S, W * S, H * S], fill=(5, 12, 24))
     d.rectangle([0, (H - 8) * S, W * S, H * S], fill=MARKA_KIRMIZI)
     f_alt = font("semibold", 30)
-    d.text((64 * S, (H - 64) * S), "Haberin detayı açıklamada", font=f_alt, fill=GRI, anchor="lm")
-    ok_x = 64 + f_alt.getlength("Haberin detayı açıklamada") / S + 18
-    d.polygon([(ok_x * S, (H - 74) * S), ((ok_x + 22) * S, (H - 74) * S), ((ok_x + 11) * S, (H - 54) * S)],
-              fill=MARKA_KIRMIZI)
+    d.text((64 * S, (H - 64) * S), alt_yazi, font=f_alt, fill=GRI, anchor="lm")
+    ok_x = 64 + f_alt.getlength(alt_yazi) / S + 18
+    if alt_yazi.startswith("Kaydır"):
+        _sag_ok(d, ok_x, H - 64)
+    else:
+        d.polygon([(ok_x * S, (H - 74) * S), ((ok_x + 22) * S, (H - 74) * S), ((ok_x + 11) * S, (H - 54) * S)],
+                  fill=MARKA_KIRMIZI)
     d.text(((W - 64) * S, (H - 64) * S), config.INSTAGRAM_KULLANICI, font=font("bold", 30),
            fill="white", anchor="rm")
 
+    return _kaydet(img, cikti)
+
+
+def _kaydet(img: Image.Image, cikti: Path) -> Path:
     out = img.convert("RGB").resize((W, H), Image.LANCZOS)
     cikti.parent.mkdir(parents=True, exist_ok=True)
     out.save(cikti, "JPEG", quality=92)
     return cikti
+
+
+def _sag_ok(d: ImageDraw.ImageDraw, x: float, y: float) -> None:
+    """(x, y-ortası) noktasından başlayan sağa bakan kırmızı ok."""
+    d.polygon([(x * S, (y - 11) * S), ((x + 20) * S, y * S), (x * S, (y + 11) * S)], fill=MARKA_KIRMIZI)
+
+
+# ---------------------------------------------------------------------------
+# Karusel metin sayfaları
+# ---------------------------------------------------------------------------
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\u2B00-\u2BFF]+")
+_CUMLE = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÇĞİÖŞÜ0-9\"“'‘(])")
+
+
+def _metni_hazirla(aciklama: str) -> tuple[list[str], str]:
+    """Açıklamadan emojileri ve 'Kaynak:' satırını ayıklar; uzun paragrafları cümle gruplarına böler."""
+    metin = _EMOJI.sub("", aciklama)
+    kaynak = ""
+    m = re.search(r"^(.*)\bKaynak\s*:\s*([^\n]+?)\s*$", metin, re.S)  # en sondaki kaynak satırı
+    if m:
+        kaynak = " ".join(m.group(2).split())
+        metin = m.group(1)
+    paragraflar = []
+    for par in metin.split("\n"):
+        par = " ".join(par.split())
+        if not par:
+            continue
+        if len(par) <= 280:
+            paragraflar.append(par)
+            continue
+        grup = ""
+        for cumle in _CUMLE.split(par):
+            if grup and len(grup) + len(cumle) > 240:
+                paragraflar.append(grup)
+                grup = cumle
+            else:
+                grup = f"{grup} {cumle}".strip()
+        if grup:
+            paragraflar.append(grup)
+    return paragraflar, kaynak
+
+
+def _arka_plan(vurgu) -> Image.Image:
+    img = _gradient()
+    _cizgiler(img)
+    _glow(img, vurgu, (W - 60, 120), 260, 70)
+    _glow(img, MARKA_KIRMIZI, (60, H - 120), 220, 45)
+    return img.convert("RGBA")
+
+
+def metin_sayfalari(baslik: str, aciklama: str, kategori: str, cikti_kok: Path,
+                    max_sayfa: int | None = None) -> list[Path]:
+    """Haber metnini 1080x1350 sayfalara dizer. Dosyalar: <cikti_kok>_2.jpg, _3.jpg ...
+    Metin yoksa boş liste döner."""
+    max_sayfa = max_sayfa or config.KARUSEL_MAX_METIN_SAYFA
+    paragraflar, kaynak = _metni_hazirla(aciklama)
+    if not paragraflar:
+        return []
+    vurgu, _ = KATEGORI_RENK.get(kategori, KATEGORI_RENK["diğer"])
+
+    f_metin = font("semibold", 42)
+    satir_h, par_bosluk = 62, 30
+    f_ust = font("bold", 32)
+    sol, sag = 104, W - 72
+    ust_y, alt_y = 230, H - 178
+
+    # Satır listesi: (metin, paragrafın ilk satırı mı)
+    satirlar: list[tuple[str, bool]] = []
+    for par in paragraflar:
+        for i, s in enumerate(_wrap(par, f_metin, sag - sol)):
+            satirlar.append((s, i == 0))
+
+    # İlk sayfanın üstünde başlık tekrarı (en fazla 2 satır)
+    baslik_satir = _wrap(baslik.strip(), f_ust, sag - 64)[:2]
+    baslik_h = len(baslik_satir) * 44 + 34 if baslik_satir else 0
+    kaynak_h = 70 if kaynak else 0
+
+    def yukseklik(parca: list[tuple[str, bool]]) -> int:
+        return sum(satir_h + (par_bosluk if ilk and j else 0) for j, (_, ilk) in enumerate(parca))
+
+    # Satırları sayfalara dağıt. Paragraf mümkünse bölünmez: kalan yere sığmıyor ama boş sayfaya
+    # sığıyorsa yeni sayfaya geçer; boş sayfaya da sığmıyorsa satır satır bölünür.
+    paragraf_satirlari: list[list[tuple[str, bool]]] = []
+    for satir in satirlar:
+        if satir[1]:
+            paragraf_satirlari.append([])
+        paragraf_satirlari[-1].append(satir)
+    sayfalar: list[list[tuple[str, bool]]] = [[]]
+
+    def alan_(i: int) -> int:
+        return alt_y - ust_y - (baslik_h if i == 0 else 0)
+
+    for par in paragraf_satirlari:
+        mevcut = sayfalar[-1]
+        if yukseklik(mevcut + par) <= alan_(len(sayfalar) - 1):
+            mevcut.extend(par)
+            continue
+        if mevcut and yukseklik(par) <= alan_(len(sayfalar)):
+            sayfalar.append(list(par))
+            continue
+        for satir in par:
+            if yukseklik(sayfalar[-1] + [satir]) > alan_(len(sayfalar) - 1) and sayfalar[-1]:
+                sayfalar.append([])
+            sayfalar[-1].append(satir)
+    # Son sayfada kaynak satırına yer yoksa yeni sayfa aç
+    son_alan = alt_y - ust_y - (baslik_h if len(sayfalar) == 1 else 0)
+    if kaynak and yukseklik(sayfalar[-1]) + kaynak_h > son_alan:
+        sayfalar.append([])
+    kesildi = len(sayfalar) > max_sayfa
+    if kesildi:
+        sayfalar = sayfalar[:max_sayfa]
+        son = sayfalar[-1]
+        alan = alt_y - ust_y - (baslik_h if len(sayfalar) == 1 else 0) - kaynak_h
+        devam = ("Devamı açıklamada…", True)
+        while son and yukseklik(son + [devam]) > alan:
+            son.pop()
+        son.append(devam)
+    toplam = len(sayfalar) + 1  # +1: başlık kartı
+
+    yollar = []
+    for no, parca in enumerate(sayfalar, start=2):
+        img = _arka_plan(vurgu)
+        d = ImageDraw.Draw(img)
+
+        # Üst bar: küçük logo + sayfa numarası
+        if LOGO_YOLU.exists():
+            logo = Image.open(LOGO_YOLU).convert("RGBA")
+            lh = 96
+            logo = logo.resize((int(logo.width * lh * S / logo.height), lh * S), Image.LANCZOS)
+            img.alpha_composite(logo, (52 * S, 46 * S))
+        else:
+            d.text((64 * S, 94 * S), config.SAYFA_ADI.upper(), font=font("black", 40), fill="white", anchor="lm")
+        d.text(((W - 64) * S, 94 * S), f"{no} / {toplam}", font=font("bold", 30), fill=GRI, anchor="rm")
+        d.line([(64 * S, 176 * S), ((W - 64) * S, 176 * S)], fill=(58, 74, 98), width=2 * S)
+
+        y = ust_y
+        if no == 2 and baslik_satir:
+            for s in baslik_satir:
+                d.text((64 * S, y * S), s, font=f_ust, fill=vurgu)
+                y += 44
+            y += 34
+
+        # Metin + soldaki ince vurgu çubuğu
+        blok_bas = y
+        for j, (s, ilk) in enumerate(parca):
+            if ilk and j:
+                y += par_bosluk
+            renk = GRI if s == "Devamı açıklamada…" else (236, 241, 247)
+            d.text((sol * S, y * S), s, font=f_metin, fill=renk)
+            y += satir_h
+        if parca:
+            d.rounded_rectangle([64 * S, (blok_bas + 8) * S, 72 * S, (y - 14) * S], radius=4 * S, fill=vurgu)
+
+        son_sayfa = no == toplam
+        if son_sayfa and kaynak:
+            d.text((64 * S, (y + 30) * S), f"Kaynak: {kaynak}", font=font("semibold", 28), fill=GRI)
+
+        # Alt bant
+        d.rectangle([0, (H - 120) * S, W * S, H * S], fill=(5, 12, 24))
+        d.rectangle([0, (H - 8) * S, W * S, H * S], fill=MARKA_KIRMIZI)
+        f_alt = font("semibold", 30)
+        alt = "Kaydır" if not son_sayfa else "Trakya'dan anlık haberler için takip et"
+        d.text((64 * S, (H - 64) * S), alt, font=f_alt, fill=GRI, anchor="lm")
+        if not son_sayfa:
+            _sag_ok(d, 64 + f_alt.getlength(alt) / S + 16, H - 64)
+        d.text(((W - 64) * S, (H - 64) * S), config.INSTAGRAM_KULLANICI, font=font("bold", 30),
+               fill="white", anchor="rm")
+
+        yollar.append(_kaydet(img, cikti_kok.with_name(f"{cikti_kok.name}_{no}.jpg")))
+    return yollar
 
 
 if __name__ == "__main__":
