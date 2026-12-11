@@ -1641,7 +1641,6 @@
    "şüpheli"
   ]
  },
-<<<<<<< Updated upstream
  "18231ce110d5": {
   "norm": "genç kadının acı vedası",
   "at": "2026-12-11T11:18:42.632711+00:00",
@@ -1715,7 +1714,8 @@
    "yerine",
    "çalışma",
    "çocuk"
-=======
+  ]
+ },
  "bd4898721322": {
   "norm": "bulgaristan dan türkiye ye turizm hamlesi",
   "at": "2026-12-11T11:22:00.025904+00:00",
@@ -1831,7 +1831,6 @@
    "özellikle",
    "ülkeye",
    "üzerinde"
->>>>>>> Stashed changes
   ]
  }
 }
