@@ -61,7 +61,12 @@ def _acil_kontrol_oku() -> dict:
     if not ACIL_KONTROL.exists():
         return {}
     sinir = (datetime.now(TR) - timedelta(hours=24)).isoformat()
-    return {k: v for k, v in json.loads(ACIL_KONTROL.read_text(encoding="utf-8")).items() if v >= sinir}
+    try:
+        veri = json.loads(ACIL_KONTROL.read_text(encoding="utf-8"))
+    except ValueError:
+        print("  ! acil_kontrol.json bozuk, sıfırdan başlanıyor.")
+        return {}
+    return {k: v for k, v in veri.items() if v >= sinir}
 
 
 def _acil_kontrol_ekle(haber_id: str) -> None:
@@ -117,6 +122,8 @@ def _tek_ya_da_karusel(karusel_fn, tek_fn, urller: list[str], caption: str, ad: 
         try:
             return karusel_fn(urller, caption)
         except Exception as e:
+            if getattr(e, "yayinlanmis_olabilir", False):
+                raise  # gönderi büyük ihtimalle çıktı; tek görselle tekrar paylaşıp çift gönderi yapma
             print(f"    ! {ad} kaydırmalı paylaşım hatası, tek görselle deneniyor: {e}")
     return tek_fn(urller[0], caption)
 

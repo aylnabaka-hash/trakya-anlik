@@ -19,6 +19,7 @@ Komutlar:
 from __future__ import annotations
 
 import base64
+import calendar
 import os
 import re
 import sys
@@ -47,6 +48,11 @@ HASHTAG_MAX = 30
 
 class InstagramHatasi(RuntimeError):
     pass
+
+
+class YayinBelirsiz(InstagramHatasi):
+    """Yayınla isteği hata döndü ama gönderi çıkmış olabilir: tekrar denenmemeli (çift gönderi olur)."""
+    yayinlanmis_olabilir = True
 
 
 def _env(ad: str) -> str:
@@ -119,7 +125,8 @@ def caption_olustur(aciklama: str, hashtagler: list[str]) -> str:
 
 def _hazir_bekle(kapsayici: str, token: str) -> None:
     """Kapsayıcının işlenmesini bekler (Meta en fazla 5 dakika beklemeyi öneriyor)."""
-    for _ in range(60):
+    time.sleep(3)
+    for _ in range(30):
         durum = _kontrol(requests.get(f"{_host()}/{kapsayici}",
                                       params={"fields": "status_code", "access_token": token},
                                       timeout=30)).get("status_code")
@@ -127,14 +134,44 @@ def _hazir_bekle(kapsayici: str, token: str) -> None:
             return
         if durum in ("ERROR", "EXPIRED"):
             raise InstagramHatasi(f"Kapsayıcı durumu: {durum}")
-        time.sleep(5)
+        time.sleep(10)
     raise InstagramHatasi("Kapsayıcı 5 dakikada hazır olmadı.")
 
 
-def _yayinla(kapsayici: str, ig_id: str, token: str) -> str:
-    veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media_publish",
-                                  data={"creation_id": kapsayici, "access_token": token}, timeout=60))
-    return veri["id"]
+def _son_gonderi_ayni_mi(ig_id: str, token: str, caption: str) -> str | None:
+    """Son birkaç gönderide aynı açıklamayla 15 dk içinde çıkmış olan varsa kimliğini döndürür."""
+    veri = _kontrol(requests.get(f"{_host()}/{ig_id}/media",
+                                 params={"fields": "caption,timestamp", "limit": 5, "access_token": token},
+                                 timeout=30))
+    sinir = time.time() - 15 * 60
+    bas = caption.strip()[:120]
+    for m in veri.get("data", []):
+        try:
+            zaman = calendar.timegm(time.strptime(m["timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))  # UTC
+        except (KeyError, ValueError):
+            continue
+        if zaman >= sinir and (m.get("caption") or "").strip()[:120] == bas:
+            return m["id"]
+    return None
+
+
+def _yayinla(kapsayici: str, ig_id: str, token: str, caption: str) -> str:
+    try:
+        veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media_publish",
+                                      data={"creation_id": kapsayici, "access_token": token}, timeout=60))
+        return veri["id"]
+    except (InstagramHatasi, requests.RequestException) as e:
+        # Meta bazen gönderiyi yayınlayıp yine de hata döndürüyor ("Application request limit reached").
+        # Çıkmış mı bak; bakamazsak çıkmış say ki aynı haber iki kez paylaşılmasın.
+        time.sleep(10)
+        try:
+            mevcut = _son_gonderi_ayni_mi(ig_id, token, caption)
+        except (InstagramHatasi, requests.RequestException):
+            raise YayinBelirsiz(f"yayınla isteği hata verdi, gönderi çıkmış olabilir: {e}") from e
+        if mevcut:
+            print(f"    (Instagram hata döndürdü ama gönderi yayınlanmış: {mevcut})")
+            return mevcut
+        raise
 
 
 def paylas(gorsel_url: str, caption: str) -> str:
@@ -144,7 +181,7 @@ def paylas(gorsel_url: str, caption: str) -> str:
                                   data={"image_url": gorsel_url, "caption": caption, "access_token": token},
                                   timeout=60))
     _hazir_bekle(veri["id"], token)
-    return _yayinla(veri["id"], ig_id, token)
+    return _yayinla(veri["id"], ig_id, token, caption)
 
 
 def paylas_karusel(gorsel_urller: list[str], caption: str) -> str:
@@ -164,7 +201,7 @@ def paylas_karusel(gorsel_urller: list[str], caption: str) -> str:
                                   data={"media_type": "CAROUSEL", "children": ",".join(cocuklar),
                                         "caption": caption, "access_token": token}, timeout=60))
     _hazir_bekle(veri["id"], token)
-    return _yayinla(veri["id"], ig_id, token)
+    return _yayinla(veri["id"], ig_id, token, caption)
 
 
 def kota() -> dict:
