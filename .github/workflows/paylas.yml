@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main                # sıradaki çalışma da en güncel durumu görsün (eski kopyayla çift paylaşım olmasın)
 
       - uses: actions/setup-python@v5
         with:
@@ -43,7 +45,6 @@ jobs:
         run: |
           git config user.name "trakya-anlik-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase --autostash --quiet || true
           # Instagram ve Facebook görseli paylaşırken kendi sunucularına kopyalar; 3 günden eski kartlar silinebilir.
           sinir=$(date -u -d '3 days ago' +%Y%m%d)
           for f in kartlar/*.jpg; do
@@ -52,10 +53,12 @@ jobs:
             if ! [[ "$tarih" =~ ^[0-9]{8}$ ]] || [ "$tarih" -lt "$sinir" ]; then git rm -q "$f"; fi
           done
           git add data/
+          if grep -l '^<<<<<<<\|^>>>>>>>' data/*.json; then echo "Durum dosyasında çakışma izi var, kaydedilmedi."; exit 1; fi
           if git diff --cached --quiet; then echo "Değişiklik yok."; exit 0; fi
           git commit -q -m "durum güncellendi"
           for i in 1 2 3; do
-            git pull --rebase --autostash --quiet && git push --quiet && exit 0
+            git pull --rebase --quiet && git push --quiet && exit 0
+            git rebase --abort 2>/dev/null || true
             sleep 5
           done
           echo "Durum kaydedilemedi" && exit 1
