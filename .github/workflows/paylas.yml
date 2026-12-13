@@ -32,6 +32,7 @@ jobs:
       - name: Haberleri topla ve paylaş
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}   # kapak fotoğrafı (telifsiz)
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           IG_USER_ID: "17841409077547390"     # @trakyanlik (gizli değil)
