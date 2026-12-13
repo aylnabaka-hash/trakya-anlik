@@ -260,8 +260,15 @@ def _arka_plan(vurgu) -> Image.Image:
     return img.convert("RGBA")
 
 
+def _foto_arka_plan(foto: Path) -> Image.Image:
+    """Fotoğrafı bulanıklaştırıp koyu lacivertle örter: metin sayfalarında kapakla bütünlük için."""
+    ph = _kapla(Image.open(foto).convert("RGB"), W * S // 4, H * S // 4)
+    ph = ph.filter(ImageFilter.GaussianBlur(14)).resize((W * S, H * S), Image.LANCZOS).convert("RGBA")
+    return Image.alpha_composite(ph, Image.new("RGBA", ph.size, (*ARKA_UST, 215)))
+
+
 def metin_sayfalari(baslik: str, aciklama: str, kategori: str, cikti_kok: Path,
-                    max_sayfa: int | None = None) -> list[Path]:
+                    max_sayfa: int | None = None, arka_foto: Path | None = None) -> list[Path]:
     """Haber metnini 1080x1350 sayfalara dizer. Dosyalar: <cikti_kok>_2.jpg, _3.jpg ...
     Metin yoksa boş liste döner."""
     max_sayfa = max_sayfa or config.KARUSEL_MAX_METIN_SAYFA
@@ -331,7 +338,7 @@ def metin_sayfalari(baslik: str, aciklama: str, kategori: str, cikti_kok: Path,
 
     yollar = []
     for no, parca in enumerate(sayfalar, start=2):
-        img = _arka_plan(vurgu)
+        img = _foto_arka_plan(arka_foto) if arka_foto else _arka_plan(vurgu)
         d = ImageDraw.Draw(img)
 
         # Üst bar: küçük logo + sayfa numarası
@@ -380,6 +387,125 @@ def metin_sayfalari(baslik: str, aciklama: str, kategori: str, cikti_kok: Path,
 
         yollar.append(_kaydet(img, cikti_kok.with_name(f"{cikti_kok.name}_{no}.jpg")))
     return yollar
+
+
+# ---------------------------------------------------------------------------
+# Fotoğraflı kapak kartı (telifsiz "temsili görsel" ile)
+# ---------------------------------------------------------------------------
+def _kapla(foto: Image.Image, w: int, h: int, odak_y: float = 0.4) -> Image.Image:
+    """Fotoğrafı w x h alanı tamamen kaplayacak şekilde ölçekleyip kırpar."""
+    oran = max(w / foto.width, h / foto.height)
+    yeni = foto.resize((int(foto.width * oran) + 1, int(foto.height * oran) + 1), Image.LANCZOS)
+    x = (yeni.width - w) // 2
+    y = int((yeni.height - h) * odak_y)
+    return yeni.crop((x, y, x + w, y + h))
+
+
+def _dikey_gecis(w: int, h: int, duraklar: list[tuple[float, int]], renk) -> Image.Image:
+    """Yukarıdan aşağı saydamlık geçişi; duraklar = [(konum 0-1, alfa 0-255), ...]."""
+    katman = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(katman)
+    for y in range(h):
+        t = y / h
+        for (t0, a0), (t1, a1) in zip(duraklar, duraklar[1:]):
+            if t0 <= t <= t1:
+                a = a0 + (a1 - a0) * ((t - t0) / (t1 - t0) if t1 > t0 else 0)
+                d.line([(0, y), (w, y)], fill=(*renk, int(a)))
+                break
+    return katman
+
+
+def fotolu_kart_uret(baslik: str, kategori: str, konum: str, il: str, foto: Path, cikti: Path,
+                     tarih: datetime | None = None, alt_yazi: str = "Haberin detayı açıklamada",
+                     temsili: bool = True, kredi: str = "") -> Path:
+    """Tam ekran fotoğraf + alttan koyu geçiş + soldaki dikey marka şeridi + büyük başlık."""
+    from PIL import ImageEnhance
+
+    tarih = tarih or datetime.now()
+    vurgu, vurgu_yazi = KATEGORI_RENK.get(kategori, KATEGORI_RENK["diğer"])
+
+    ph = Image.open(foto).convert("RGB")
+    ph = _kapla(ph, W * S, H * S)
+    ph = ImageEnhance.Brightness(ph).enhance(0.9)
+    img = ph.convert("RGBA")
+    # Üstte hafif, altta güçlü koyulaştırma (yazılar okunsun)
+    img = Image.alpha_composite(img, _dikey_gecis(W * S, H * S, [(0, 150), (0.16, 40), (0.34, 0),
+                                                                  (0.5, 120), (0.66, 225), (1, 248)], ARKA_UST))
+    d = ImageDraw.Draw(img, "RGBA")
+
+    # --- Üst: logo + tarih
+    logo_h = 112
+    if LOGO_YOLU.exists():
+        logo = Image.open(LOGO_YOLU).convert("RGBA")
+        logo = logo.resize((int(logo.width * logo_h * S / logo.height), logo_h * S), Image.LANCZOS)
+        img.alpha_composite(logo, (40 * S, 34 * S))
+    f_tarih = font("bold", 26)
+    tarih_yazi = f"{tarih.day} {AYLAR[tarih.month - 1]} {tarih.year}"
+    tw = f_tarih.getlength(tarih_yazi) / S
+    d.rounded_rectangle([(W - 64 - tw - 40) * S, 68 * S, (W - 64) * S, 120 * S], radius=26 * S,
+                        fill=(9, 20, 38, 190))
+    d.text(((W - 64 - 20) * S, 94 * S), tarih_yazi, font=f_tarih, fill="white", anchor="rm")
+    if temsili:
+        d.text(((W - 64) * S, 140 * S), "TEMSİLİ GÖRSEL" + (f" · {tr_upper(kredi)}" if kredi else ""),
+               font=font("semibold", 18),
+               fill=(255, 255, 255, 170), anchor="rt")
+
+    # --- Başlık bloğu (alttan yukarı yerleşir)
+    x0 = 136
+    baslik_tr = tr_upper(baslik.strip())
+    for boyut in range(88, 50, -4):
+        f_b = font("black", boyut)
+        satirlar = _wrap(baslik_tr, f_b, W - x0 - 64)
+        if len(satirlar) <= 4:
+            break
+    satir_h = int(boyut * 1.12)
+    baslik_h = satir_h * len(satirlar)
+    f_kat, f_konum = font("bold", 26), font("semibold", 32)
+    chip_h, bosluk1, bosluk2, konum_h = 52, 28, 30, 42
+    alt_sinir = H - 130
+    yk = alt_sinir - (konum_h if konum else 0)
+    yb = yk - bosluk2 - baslik_h
+    yc = yb - bosluk1 - chip_h
+
+    kat_yazi = tr_upper(kategori.replace("-", " & "))
+    chip_w = f_kat.getlength(kat_yazi) / S + 44
+    d.rounded_rectangle([x0 * S, yc * S, (x0 + chip_w) * S, (yc + chip_h) * S], radius=10 * S, fill=vurgu)
+    d.text(((x0 + 22) * S, (yc + chip_h / 2) * S), kat_yazi, font=f_kat, fill=vurgu_yazi, anchor="lm")
+    for i, satir in enumerate(satirlar):
+        d.text((x0 * S, (yb + i * satir_h) * S), satir, font=f_b, fill="white")
+    if konum:
+        _pin(d, x0, yk + 2, 38, vurgu)
+        d.text(((x0 + 48) * S, (yk + konum_h / 2) * S), konum, font=f_konum, fill=(230, 236, 243), anchor="lm")
+
+    # --- Soldaki beyaz dikey marka şeridi (dönük yazı)
+    serit_x0, serit_x1, serit_y0, serit_y1 = 48, 100, 190, alt_sinir
+    d.rounded_rectangle([serit_x0 * S, serit_y0 * S, serit_x1 * S, serit_y1 * S],
+                        radius=26 * S, fill=(255, 255, 255, 240))
+    serit_h = serit_y1 - serit_y0
+    yazi = "TRAKYA ANLIK" + (f"  •  {tr_upper(il)}" if il else "")
+    f_s = font("black", 24)
+    yazi_kat = Image.new("RGBA", (serit_h * S, (serit_x1 - serit_x0) * S), (0, 0, 0, 0))
+    dy = ImageDraw.Draw(yazi_kat)
+    dy.text((serit_h * S // 2, (serit_x1 - serit_x0) * S // 2), yazi, font=f_s, fill=ARKA_UST, anchor="mm")
+    yazi_kat = yazi_kat.rotate(90, expand=True)
+    img.alpha_composite(yazi_kat, (serit_x0 * S, serit_y0 * S))
+    d = ImageDraw.Draw(img, "RGBA")
+    # Şeridin üstünde kırmızı nokta
+    d.ellipse([(74 - 9) * S, (serit_y0 + 30 - 9) * S, (74 + 9) * S, (serit_y0 + 30 + 9) * S], fill=MARKA_KIRMIZI)
+
+    # --- Alt satır
+    d.rectangle([0, (H - 8) * S, W * S, H * S], fill=MARKA_KIRMIZI)
+    f_alt = font("semibold", 28)
+    d.text((x0 * S, (H - 62) * S), alt_yazi, font=f_alt, fill=(205, 216, 228), anchor="lm")
+    ok_x = x0 + f_alt.getlength(alt_yazi) / S + 16
+    if alt_yazi.startswith("Kaydır"):
+        _sag_ok(d, ok_x, H - 62)
+    else:
+        d.polygon([(ok_x * S, (H - 72) * S), ((ok_x + 22) * S, (H - 72) * S), ((ok_x + 11) * S, (H - 52) * S)],
+                  fill=MARKA_KIRMIZI)
+    d.text(((W - 64) * S, (H - 62) * S), config.INSTAGRAM_KULLANICI, font=font("bold", 28),
+           fill="white", anchor="rm")
+    return _kaydet(img, cikti)
 
 
 if __name__ == "__main__":

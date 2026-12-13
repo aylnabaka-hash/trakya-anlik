@@ -19,7 +19,8 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 
 import config
-from card import kart_uret, metin_sayfalari
+from card import fotolu_kart_uret, kart_uret, metin_sayfalari
+from foto import bul as foto_bul
 from collector import DATA_DIR, collect, mark_seen
 
 OUT_DIR = Path(__file__).parent / "onizleme"
@@ -105,13 +106,28 @@ def kart_yap(h: dict, p: dict | None, stamp: str) -> list[Path]:
     kategori = p["kategori"] if p else "diğer"
     konum = (p["konum"] if p else "") or h["il"]
     kok = OUT_DIR / "kartlar" / f"{stamp}_{h['id']}"
+    foto, kaynak = None, ""
+    if config.FOTOLU_KAPAK and p:
+        try:
+            foto, kaynak = foto_bul(p.get("gorsel_arama", ""), h["il"], h["id"],
+                                    OUT_DIR / "foto" / f"{stamp}_{h['id']}.jpg")
+        except Exception as e:  # fotoğraf bulunamazsa düz kartla devam
+            print(f"    ! fotoğraf alınamadı: {e}")
     sayfalar: list[Path] = []
     if config.KARUSEL and p and p.get("aciklama"):
         try:
-            sayfalar = metin_sayfalari(baslik, p["aciklama"], kategori, kok)
+            sayfalar = metin_sayfalari(baslik, p["aciklama"], kategori, kok, arka_foto=foto)
         except Exception as e:  # metin sayfası üretilemezse tek görselle devam
             print(f"    ! metin sayfası üretilemedi: {e}")
     alt = "Kaydır, haberin detayını oku" if sayfalar else "Haberin detayı açıklamada"
+    if foto:
+        try:
+            kapak = fotolu_kart_uret(baslik, kategori, konum, h["il"], foto, kok.with_suffix(".jpg"),
+                                     alt_yazi=alt, kredi="Pixabay" if kaynak == "pixabay" else "")
+            print(f"    (kapak fotoğrafı: {kaynak})")
+            return [kapak, *sayfalar]
+        except Exception as e:
+            print(f"    ! fotoğraflı kapak üretilemedi, düz kart kullanılıyor: {e}")
     kapak = kart_uret(baslik, kategori, konum, h["il"], kok.with_suffix(".jpg"), alt_yazi=alt)
     return [kapak, *sayfalar]
 

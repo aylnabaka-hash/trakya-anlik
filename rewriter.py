@@ -25,6 +25,11 @@ class Paylasim(BaseModel):
                                    "ilçe metinde yoksa sadece il. Bilinmiyorsa boş.")
     aciklama: str = Field(description="Instagram açıklaması: 2-4 kısa paragraf, sonunda 'Kaynak: ...' satırı")
     hashtagler: List[str] = Field(description="5-10 hashtag, # işaretiyle")
+    gorsel_arama: str = Field(description=(
+        "Kapak fotoğrafı için telifsiz stok fotoğraf sitesinde aranacak 2-4 kelimelik İNGİLİZCE ifade. "
+        "Haberi temsil eden GENEL bir sahne tarif et (ör. 'snowy highway traffic', 'police car night', "
+        "'wheat field tractor', 'hospital corridor', 'marina yachts'). Gerçek kişi adı, kurum, logo yazma. "
+        "Ölüm, cenaze, yaralı gibi hassas haberlerde nötr bir sahne seç (ör. 'candle dark'). Bulamazsan boş."))
 
 
 def _tr_tag(s: str) -> str:
@@ -166,7 +171,8 @@ def _uret(system: str, prompt: str, schema, temperature: float = 0.7):
 
 
 _REDDEDILDI = Paylasim(uygun=False, neden="model reddetti", kategori="diğer", acil=False,
-                       gorsel_basligi="", konum="", aciklama="", hashtagler=[])
+                       gorsel_basligi="", konum="", aciklama="", hashtagler=[],
+                       gorsel_arama="")
 
 
 def rewrite(h: Haber, duzeltme: str = "") -> Paylasim:
