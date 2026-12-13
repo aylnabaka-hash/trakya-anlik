@@ -51,23 +51,80 @@ def ffmpeg() -> str:
 # ---------------------------------------------------------------------------
 # Stok video
 # ---------------------------------------------------------------------------
-def video_bul(sorgu: str, anahtar: str, hedef: Path) -> Path | None:
-    """Pixabay'den stok video indirir (lisans: ticari kullanım serbest, atıf gerekmez)."""
+son_video_id: int | None = None  # son seçilen Pixabay videosunun kimliği (aynı video sık tekrarlanmasın)
+
+
+def _kucuk_resim(v: dict) -> str | None:
+    for ad in ("medium", "small", "large", "tiny"):
+        t = (v.get("videos", {}).get(ad) or {}).get("thumbnail")
+        if t:
+            return t
+    if v.get("picture_id"):
+        return f"https://i.vimeocdn.com/video/{v['picture_id']}_640x360.jpg"
+    return None
+
+
+def _gemini_sec(adaylar: list[dict], haber: dict) -> int | None:
+    """Adayların küçük resimlerini Gemini'ye gösterir. Uygun olanın sırasını (0'dan) döndürür;
+    hiçbiri uygun değilse -1. Kontrol yapılamazsa (kota, ağ) None."""
+    if not os.environ.get("GEMINI_API_KEY"):
+        return None
+    try:
+        from google.genai import types
+        from pydantic import BaseModel, Field
+
+        from rewriter import _gemini
+
+        class Secim(BaseModel):
+            secim: int = Field(description="En uygun videonun numarası (1'den başlar); hiçbiri uygun değilse 0")
+            neden: str = Field(description="Kısa gerekçe (Türkçe, tek cümle)")
+
+        icerik: list = [
+            f"Haber başlığı: {haber.get('baslik', '')}\nKategori: {haber.get('kategori', '')}\n"
+            f"Yer: {haber.get('konum', '')} (Trakya, Türkiye)\nAy: {haber.get('ay', '')}\n"
+            f"Haber özeti: {haber.get('ozet', '')[:400]}\n\nAday stok videoların birer karesi:"]
+        for i, a in enumerate(adaylar, 1):
+            icerik.append(f"Video {i}:")
+            icerik.append(types.Part.from_bytes(data=a["resim"], mime_type="image/jpeg"))
+        sistem = (
+            "Bir yerel haber sayfasının Reels videosu için 'temsili görsel' olarak arka plan stok videosu seçiyorsun. "
+            "Videonun haberdeki sahneyle mantıklı biçimde örtüşmesi gerekir; izleyici videoyu görünce "
+            "konuyu yadırgamamalı. Şunları REDDET: konuyla ilgisiz sahneler; mevsime aykırı görüntü "
+            "(ör. aralıkta yazlık plaj); belirgin yabancı yazı, tabela, bayrak veya Türkiye'de olmayacak manzara "
+            "(palmiye ormanı, gökdelenler, çöl vb.); kaza, ölüm, şiddet gibi hassas haberlerde yüzü seçilen kişiler, "
+            "kan, yaralı ya da gerçek olayı canlandırıyormuş gibi duran sahneler (bunlarda nötr görüntü seç: "
+            "ambulans ışığı, gece yolu, şerit vb.); uygunsuz veya reklam gibi duran görüntüler. "
+            "Uygun olanlar arasından en iyisini seç; hiçbiri uygun değilse 0 ver.")
+        sonuc = _gemini(sistem, icerik, Secim, 0.2)
+        print(f"    (video kontrolü: {sonuc.secim or 'hiçbiri uygun değil'} — {sonuc.neden})")
+        return sonuc.secim - 1 if 1 <= sonuc.secim <= len(adaylar) else -1
+    except Exception as e:  # kontrol yapılamadıysa paylaşım aksamasın
+        print(f"    ! video kontrolü yapılamadı: {e}")
+        return None
+
+
+def video_bul(sorgu: str, anahtar: str, hedef: Path, haber: dict | None = None,
+              kullanilan: set[int] | None = None) -> Path | None:
+    """Pixabay'den stok video indirir (lisans: ticari kullanım serbest, atıf gerekmez).
+    En popüler 5 aday Gemini'ye küçük resimleriyle gösterilir; haberle örtüşmüyorsa None döner
+    (o zaman fotoğrafa geçilir)."""
+    global son_video_id
+    son_video_id = None
     key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not key or not sorgu.strip():
         return None
     r = requests.get("https://pixabay.com/api/videos/",
                      params={"key": key, "q": sorgu[:100], "video_type": "film", "safesearch": "true",
-                             "per_page": 20, "order": "popular"}, timeout=20)
+                             "per_page": 30, "order": "popular"}, timeout=20)
     if r.status_code != 200:
         print(f"    ! Pixabay video hatası {r.status_code}")
         return None
     adaylar = []
     for v in r.json().get("hits", []):
-        if (v.get("duration") or 0) < 6:
+        if (v.get("duration") or 0) < 6 or v.get("id") in (kullanilan or set()):
             continue
         surumler = v.get("videos", {})
-        # 1080x1920'ye kırpılınca bulanık olmasın: dikeyse en az 1080 genişlik, yataysa 1920 genişlik iste
+        # 1080x1920'ye kırpılınca bulanık olmasın: dikeyse en az 1080 genişlik, yataysa en az 1080 yükseklik
         for ad in ("large", "medium"):
             s = surumler.get(ad) or {}
             w, h, url, boyut = s.get("width", 0), s.get("height", 0), s.get("url"), s.get("size", 0)
@@ -75,19 +132,38 @@ def video_bul(sorgu: str, anahtar: str, hedef: Path) -> Path | None:
                 continue
             dikey = h > w
             if (dikey and w >= 1080) or (not dikey and h >= 1080):
-                adaylar.append((0 if dikey else 1, url))  # dikey videolar öne
+                adaylar.append({"oncelik": 0 if dikey else 1, "url": url, "id": v.get("id"),
+                                "kucuk": _kucuk_resim(v)})
                 break
     if not adaylar:
         return None
-    adaylar.sort(key=lambda a: a[0])
-    _, url = adaylar[_secim(anahtar, min(len(adaylar), 5))]
+    adaylar.sort(key=lambda a: a["oncelik"])
+    adaylar = adaylar[:5]
+
+    # Küçük resimleri indir ve Gemini'ye sor
+    gosterilen = []
+    for a in adaylar:
+        try:
+            k = requests.get(a["kucuk"], timeout=15) if a["kucuk"] else None
+            if k is not None and k.status_code == 200 and k.headers.get("content-type", "").startswith("image/"):
+                a["resim"] = k.content
+                gosterilen.append(a)
+        except requests.RequestException:
+            pass
+    secim = _gemini_sec(gosterilen, haber or {}) if gosterilen else None
+    if secim == -1:
+        print("    (stok videolar habere uymadı, fotoğraf kullanılacak)")
+        return None
+    secilen = gosterilen[secim] if secim is not None else adaylar[_secim(anahtar, len(adaylar))]
+
     hedef.parent.mkdir(parents=True, exist_ok=True)
-    with requests.get(url, timeout=120, stream=True) as v:
+    with requests.get(secilen["url"], timeout=120, stream=True) as v:
         if v.status_code != 200 or not v.headers.get("content-type", "").startswith("video/"):
             return None
         with open(hedef, "wb") as f:
             for parca in v.iter_content(1 << 20):
                 f.write(parca)
+    son_video_id = secilen["id"]
     return hedef
 
 
@@ -232,7 +308,7 @@ def birlestir(arka: Path, video_mu: bool, katman1: Path, katman2: Path, ses: Pat
     return cikti
 
 
-def uret(h: dict, p: dict, kok: Path) -> Path:
+def uret(h: dict, p: dict, kok: Path, kullanilan: set[int] | None = None) -> Path:
     """Haber için Reels videosu üretir, mp4 yolunu döndürür. Hata olursa istisna fırlatır."""
     kok.parent.mkdir(parents=True, exist_ok=True)
     baslik = p["gorsel_basligi"]
@@ -242,7 +318,10 @@ def uret(h: dict, p: dict, kok: Path) -> Path:
 
     arka, video_mu, kredi = None, False, ""
     try:
-        arka = video_bul(sorgu, h["id"], kok.with_name(kok.name + "_stok.mp4"))
+        from datetime import datetime
+        haber = {"baslik": baslik, "kategori": kategori, "konum": konum, "ozet": p.get("aciklama", ""),
+                 "ay": card.AYLAR[datetime.now().month - 1].capitalize()}
+        arka = video_bul(sorgu, h["id"], kok.with_name(kok.name + "_stok.mp4"), haber, kullanilan)
     except (requests.RequestException, ValueError) as e:
         print(f"    ! Pixabay videoya ulaşılamadı: {e}")
     if arka:

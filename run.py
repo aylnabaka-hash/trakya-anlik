@@ -261,7 +261,9 @@ def main() -> None:
                 if p.uygun and reels_sirasi(mod):
                     try:
                         import reels
-                        video = reels.uret(s["haber"], s["paylasim"], OUT_DIR / "reels" / f"{stamp}_{h.id}")
+                        kullanilan = {k["video_id"] for k in log if k.get("video_id")}  # son 30 günde kullanılanlar
+                        video = reels.uret(s["haber"], s["paylasim"], OUT_DIR / "reels" / f"{stamp}_{h.id}",
+                                           kullanilan)
                         video_url = instagram.video_yukle(video)
                         print(f"    (Reels videosu hazır: {video.name})")
                     except Exception as e:  # video olmazsa normal kaydırmalı gönderiyle devam
@@ -284,6 +286,8 @@ def main() -> None:
                         hatalar = []
                         if video_url:
                             kayit["reels"] = s["reels"] = True
+                            if reels.son_video_id:
+                                kayit["video_id"] = reels.son_video_id
                         if ig_acik:
                             try:
                                 kayit["medya"] = s["instagram_id"] = _video_ya_da_gorsel(
