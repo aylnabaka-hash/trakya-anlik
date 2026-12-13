@@ -333,7 +333,7 @@ def uret(h: dict, p: dict, kok: Path, kullanilan: set[int] | None = None) -> Pat
         kredi = "Pixabay" if kaynak == "pixabay" else ""
     print(f"    (Reels arka planı: {'stok video' if video_mu else 'fotoğraf'}{' · ' + kredi if kredi else ''})")
 
-    k1 = baslik_katmani(baslik, kategori, konum, h["il"], kredi, kok.with_name(kok.name + "_k1.png"))
+    k1 = baslik_katmani(baslik, kategori, konum, h["il"], "", kok.with_name(kok.name + "_k1.png"))
     k2 = metin_katmani(baslik, p.get("aciklama", ""), kategori, h["il"], kok.with_name(kok.name + "_k2.png"))
     ses = muzik.uret(kok.with_name(kok.name + "_muzik.wav"), sure=SURE, tohum=_secim(h["id"], 10_000))
     return birlestir(arka, video_mu, k1, k2, ses, kok.with_suffix(".mp4"))

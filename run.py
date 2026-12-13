@@ -137,7 +137,7 @@ def kart_yap(h: dict, p: dict | None, stamp: str) -> list[Path]:
     if foto:
         try:
             kapak = fotolu_kart_uret(baslik, kategori, konum, h["il"], foto, kok.with_suffix(".jpg"),
-                                     alt_yazi=alt, kredi="Pixabay" if kaynak == "pixabay" else "")
+                                     alt_yazi=alt)  # görselde sadece "Temsili görsel" yazar
             print(f"    (kapak fotoğrafı: {kaynak})")
             return [kapak, *sayfalar]
         except Exception as e:
