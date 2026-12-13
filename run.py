@@ -100,6 +100,20 @@ def paylasim_modu() -> tuple[str, str]:
     return "acil", engel + "; sadece acil haberlere bakılacak"
 
 
+def reels_sirasi(mod: str) -> bool:
+    """Bu gönderi Reels olsun mu? Günde birkaç tane, aralıklı ve gündüz saatlerinde."""
+    if not config.REELS or mod != "normal":
+        return False
+    simdi = datetime.now(TR)
+    bas, bit = config.REELS_SAATLERI
+    if not (bas <= simdi.hour < bit):
+        return False
+    reels = [datetime.fromisoformat(k["at"]) for k in _log_oku() if k.get("reels")]
+    if sum(1 for t in reels if t >= simdi - timedelta(hours=24)) >= config.REELS_GUNLUK:
+        return False
+    return not reels or (simdi - max(reels)) >= timedelta(hours=config.REELS_ARALIGI_SAAT)
+
+
 def kart_yap(h: dict, p: dict | None, stamp: str) -> list[Path]:
     """Başlık kartı + (karusel açıksa) haber metni sayfaları. İlk öğe her zaman başlık kartıdır."""
     baslik = p["gorsel_basligi"] if p else h["title"]
@@ -142,6 +156,20 @@ def _tek_ya_da_karusel(karusel_fn, tek_fn, urller: list[str], caption: str, ad: 
                 raise  # gönderi büyük ihtimalle çıktı; tek görselle tekrar paylaşıp çift gönderi yapma
             print(f"    ! {ad} kaydırmalı paylaşım hatası, tek görselle deneniyor: {e}")
     return tek_fn(urller[0], caption)
+
+
+def _video_ya_da_gorsel(video_fn, video_url: str | None, gorsel_fn, caption: str, ad: str) -> str:
+    """Video varsa Reels/video olarak paylaşır; hata olursa (çıkmış olma ihtimali yoksa) görsellerle paylaşır."""
+    if video_url:
+        try:
+            sonuc = video_fn(video_url, caption)
+            print(f"    (video olarak paylaşıldı: {ad})")
+            return sonuc
+        except Exception as e:
+            if getattr(e, "yayinlanmis_olabilir", False):
+                raise  # video büyük ihtimalle çıktı; görsellerle tekrar paylaşıp çift gönderi yapma
+            print(f"    ! {ad} video paylaşım hatası, görsellerle deneniyor: {e}")
+    return gorsel_fn()
 
 
 def main() -> None:
@@ -195,6 +223,8 @@ def main() -> None:
                 sys.exit("Ne Instagram ne Facebook anahtarı tanımlı. .env dosyasını doldurun (bkz. KURULUM.md).")
             print("Paylaşılacak yerler: " + ", ".join(
                 ad for ad, acik in (("Instagram", ig_acik), ("Facebook", fb_acik)) if acik))
+            if config.REELS:
+                instagram.eski_videolari_sil()
 
         print(f"\nYapay zekâ ile yazılıp doğrulanıyor ({config.AI_PROVIDER})...")
         paylasilan = 0
@@ -227,6 +257,15 @@ def main() -> None:
                 sonuc.append(s)
                 continue
             if args.paylas:
+                video_url = None
+                if p.uygun and reels_sirasi(mod):
+                    try:
+                        import reels
+                        video = reels.uret(s["haber"], s["paylasim"], OUT_DIR / "reels" / f"{stamp}_{h.id}")
+                        video_url = instagram.video_yukle(video)
+                        print(f"    (Reels videosu hazır: {video.name})")
+                    except Exception as e:  # video olmazsa normal kaydırmalı gönderiyle devam
+                        print(f"    ! Reels üretilemedi, kaydırmalı gönderi paylaşılacak: {e}")
                 if p.uygun:
                     urller: list[str] = []
                     for i, k in enumerate(s["kartlar"]):
@@ -243,18 +282,26 @@ def main() -> None:
                         kayit = {"at": datetime.now(TR).isoformat(), "id": h.id, "baslik": p.gorsel_basligi,
                                  "acil": p.acil, "ek": mod == "acil"}
                         hatalar = []
+                        if video_url:
+                            kayit["reels"] = s["reels"] = True
                         if ig_acik:
                             try:
-                                kayit["medya"] = s["instagram_id"] = _tek_ya_da_karusel(
-                                    instagram.paylas_karusel, instagram.paylas, urller, caption, "Instagram")
+                                kayit["medya"] = s["instagram_id"] = _video_ya_da_gorsel(
+                                    instagram.paylas_reels, video_url,
+                                    lambda: _tek_ya_da_karusel(instagram.paylas_karusel, instagram.paylas,
+                                                               urller, caption, "Instagram"),
+                                    caption, "Instagram")
                                 print(f"    → Instagram'da yayınlandı (medya {kayit['medya']})")
                             except Exception as e:
                                 hatalar.append(f"Instagram: {e}")
                                 print(f"    ! Instagram hatası: {e}")
                         if fb_acik:
                             try:
-                                kayit["fb_post"] = s["facebook_id"] = _tek_ya_da_karusel(
-                                    facebook.paylas_coklu, facebook.paylas, urller, caption, "Facebook")
+                                kayit["fb_post"] = s["facebook_id"] = _video_ya_da_gorsel(
+                                    facebook.paylas_video, video_url,
+                                    lambda: _tek_ya_da_karusel(facebook.paylas_coklu, facebook.paylas,
+                                                               urller, caption, "Facebook"),
+                                    caption, "Facebook")
                                 print(f"    → Facebook'ta yayınlandı (gönderi {kayit['fb_post']})")
                             except Exception as e:
                                 hatalar.append(f"Facebook: {e}")
@@ -295,6 +342,8 @@ def _onizleme_yaz(sonuc: list[dict], stamp: str) -> None:
             md.append(f"**Kategori:** {p['kategori']}{acil_etiket}  \n**Konum:** {p['konum']}\n")
             md.append(p["aciklama"] + "\n")
             md.append(" ".join(p["hashtagler"]) + "\n")
+            if s.get("reels"):
+                md.append("**Reels (stok videolu) olarak paylaşıldı**\n")
             if s.get("instagram_id"):
                 md.append(f"**Instagram'da yayınlandı** (medya {s['instagram_id']})\n")
             if s.get("facebook_id"):

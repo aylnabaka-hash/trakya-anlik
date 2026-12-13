@@ -92,6 +92,16 @@ def paylas_coklu(gorsel_urller: list[str], metin: str) -> str:
     return veri["id"]
 
 
+def paylas_video(video_url: str, metin: str) -> str:
+    """Sayfaya video gönderisi atar (Facebook videoyu adresten kendisi indirir), video kimliğini döndürür."""
+    veri = _kontrol(requests.post(f"https://graph-video.facebook.com/{config.GRAPH_API_VERSION}/"
+                                  f"{_env('FB_PAGE_ID')}/videos",
+                                  data={"file_url": video_url, "description": metin, "published": "true",
+                                        "access_token": _env("FB_PAGE_TOKEN")},
+                                  timeout=300))
+    return veri.get("post_id") or veri["id"]
+
+
 def _env_yaz(degerler: dict[str, str]) -> None:
     """.env dosyasındaki satırları günceller (yoksa ekler). Değerler ekrana yazılmaz."""
     satirlar = ENV_DOSYASI.read_text(encoding="utf-8").splitlines() if ENV_DOSYASI.exists() else []

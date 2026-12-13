@@ -205,10 +205,13 @@ def kart_uret(baslik: str, kategori: str, konum: str, il: str, cikti: Path,
     return _kaydet(img, cikti)
 
 
-def _kaydet(img: Image.Image, cikti: Path) -> Path:
-    out = img.convert("RGB").resize((W, H), Image.LANCZOS)
+def _kaydet(img: Image.Image, cikti: Path, saydam: bool = False) -> Path:
+    """saydam=True: video üstüne konacak katman, saydamlığı korunarak PNG kaydedilir."""
     cikti.parent.mkdir(parents=True, exist_ok=True)
-    out.save(cikti, "JPEG", quality=92)
+    if saydam:
+        img.resize((W, H), Image.LANCZOS).save(cikti.with_suffix(".png"), "PNG")
+        return cikti.with_suffix(".png")
+    img.convert("RGB").resize((W, H), Image.LANCZOS).save(cikti, "JPEG", quality=92)
     return cikti
 
 
@@ -268,7 +271,8 @@ def _foto_arka_plan(foto: Path) -> Image.Image:
 
 
 def metin_sayfalari(baslik: str, aciklama: str, kategori: str, cikti_kok: Path,
-                    max_sayfa: int | None = None, arka_foto: Path | None = None) -> list[Path]:
+                    max_sayfa: int | None = None, arka_foto: Path | None = None,
+                    saydam: bool = False) -> list[Path]:
     """Haber metnini 1080x1350 sayfalara dizer. Dosyalar: <cikti_kok>_2.jpg, _3.jpg ...
     Metin yoksa boş liste döner."""
     max_sayfa = max_sayfa or config.KARUSEL_MAX_METIN_SAYFA
@@ -338,7 +342,10 @@ def metin_sayfalari(baslik: str, aciklama: str, kategori: str, cikti_kok: Path,
 
     yollar = []
     for no, parca in enumerate(sayfalar, start=2):
-        img = _foto_arka_plan(arka_foto) if arka_foto else _arka_plan(vurgu)
+        if saydam:  # video üstü: yarı saydam lacivert zemin
+            img = Image.new("RGBA", (W * S, H * S), (*ARKA_UST, 200))
+        else:
+            img = _foto_arka_plan(arka_foto) if arka_foto else _arka_plan(vurgu)
         d = ImageDraw.Draw(img)
 
         # Üst bar: küçük logo + sayfa numarası
@@ -385,7 +392,7 @@ def metin_sayfalari(baslik: str, aciklama: str, kategori: str, cikti_kok: Path,
         d.text(((W - 64) * S, (H - 64) * S), config.INSTAGRAM_KULLANICI, font=font("bold", 30),
                fill="white", anchor="rm")
 
-        yollar.append(_kaydet(img, cikti_kok.with_name(f"{cikti_kok.name}_{no}.jpg")))
+        yollar.append(_kaydet(img, cikti_kok.with_name(f"{cikti_kok.name}_{no}.jpg"), saydam=saydam))
     return yollar
 
 
@@ -415,19 +422,24 @@ def _dikey_gecis(w: int, h: int, duraklar: list[tuple[float, int]], renk) -> Ima
     return katman
 
 
-def fotolu_kart_uret(baslik: str, kategori: str, konum: str, il: str, foto: Path, cikti: Path,
+def fotolu_kart_uret(baslik: str, kategori: str, konum: str, il: str, foto: Path | None, cikti: Path,
                      tarih: datetime | None = None, alt_yazi: str = "Haberin detayı açıklamada",
-                     temsili: bool = True, kredi: str = "") -> Path:
-    """Tam ekran fotoğraf + alttan koyu geçiş + soldaki dikey marka şeridi + büyük başlık."""
+                     temsili: bool = True, kredi: str = "", guvenli_alt: int = 0) -> Path:
+    """Tam ekran fotoğraf + alttan koyu geçiş + soldaki dikey marka şeridi + büyük başlık.
+    foto=None: fotoğrafsız, saydam PNG katman üretir (Reels'te stok videonun üstüne konur).
+    guvenli_alt: altta boş bırakılacak pay (Reels'te Instagram'ın yazı/düğme alanı için)."""
     from PIL import ImageEnhance
 
     tarih = tarih or datetime.now()
     vurgu, vurgu_yazi = KATEGORI_RENK.get(kategori, KATEGORI_RENK["diğer"])
 
-    ph = Image.open(foto).convert("RGB")
-    ph = _kapla(ph, W * S, H * S)
-    ph = ImageEnhance.Brightness(ph).enhance(0.9)
-    img = ph.convert("RGBA")
+    if foto:
+        ph = Image.open(foto).convert("RGB")
+        ph = _kapla(ph, W * S, H * S)
+        ph = ImageEnhance.Brightness(ph).enhance(0.9)
+        img = ph.convert("RGBA")
+    else:
+        img = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
     # Üstte hafif, altta güçlü koyulaştırma (yazılar okunsun)
     img = Image.alpha_composite(img, _dikey_gecis(W * S, H * S, [(0, 150), (0.16, 40), (0.34, 0),
                                                                   (0.5, 120), (0.66, 225), (1, 248)], ARKA_UST))
@@ -446,7 +458,7 @@ def fotolu_kart_uret(baslik: str, kategori: str, konum: str, il: str, foto: Path
                         fill=(9, 20, 38, 190))
     d.text(((W - 64 - 20) * S, 94 * S), tarih_yazi, font=f_tarih, fill="white", anchor="rm")
     if temsili:
-        d.text(((W - 64) * S, 140 * S), "TEMSİLİ GÖRSEL" + (f" · {tr_upper(kredi)}" if kredi else ""),
+        d.text(((W - 64) * S, 140 * S), "TEMSİLİ GÖRSEL" + (f" · {kredi.upper()}" if kredi else ""),
                font=font("semibold", 18),
                fill=(255, 255, 255, 170), anchor="rt")
 
@@ -462,7 +474,7 @@ def fotolu_kart_uret(baslik: str, kategori: str, konum: str, il: str, foto: Path
     baslik_h = satir_h * len(satirlar)
     f_kat, f_konum = font("bold", 26), font("semibold", 32)
     chip_h, bosluk1, bosluk2, konum_h = 52, 28, 30, 42
-    alt_sinir = H - 130
+    alt_sinir = H - 130 - guvenli_alt
     yk = alt_sinir - (konum_h if konum else 0)
     yb = yk - bosluk2 - baslik_h
     yc = yb - bosluk1 - chip_h
@@ -496,16 +508,18 @@ def fotolu_kart_uret(baslik: str, kategori: str, konum: str, il: str, foto: Path
     # --- Alt satır
     d.rectangle([0, (H - 8) * S, W * S, H * S], fill=MARKA_KIRMIZI)
     f_alt = font("semibold", 28)
-    d.text((x0 * S, (H - 62) * S), alt_yazi, font=f_alt, fill=(205, 216, 228), anchor="lm")
-    ok_x = x0 + f_alt.getlength(alt_yazi) / S + 16
-    if alt_yazi.startswith("Kaydır"):
-        _sag_ok(d, ok_x, H - 62)
-    else:
-        d.polygon([(ok_x * S, (H - 72) * S), ((ok_x + 22) * S, (H - 72) * S), ((ok_x + 11) * S, (H - 52) * S)],
-                  fill=MARKA_KIRMIZI)
-    d.text(((W - 64) * S, (H - 62) * S), config.INSTAGRAM_KULLANICI, font=font("bold", 28),
+    ya = H - 62 - guvenli_alt
+    if alt_yazi:
+        d.text((x0 * S, ya * S), alt_yazi, font=f_alt, fill=(205, 216, 228), anchor="lm")
+        ok_x = x0 + f_alt.getlength(alt_yazi) / S + 16
+        if alt_yazi.startswith("Kaydır"):
+            _sag_ok(d, ok_x, ya)
+        else:
+            d.polygon([(ok_x * S, (ya - 10) * S), ((ok_x + 22) * S, (ya - 10) * S), ((ok_x + 11) * S, (ya + 10) * S)],
+                      fill=MARKA_KIRMIZI)
+    d.text(((W - 64) * S, ya * S), config.INSTAGRAM_KULLANICI, font=font("bold", 28),
            fill="white", anchor="rm")
-    return _kaydet(img, cikti)
+    return _kaydet(img, cikti, saydam=foto is None)
 
 
 if __name__ == "__main__":

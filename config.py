@@ -109,3 +109,7 @@ FACEBOOK_PAYLAS = True        # Facebook Sayfasına da paylaş (FB_PAGE_ID ve FB
 KARUSEL = True                # gönderiyi kaydırmalı paylaş: 1. görsel başlık kartı, sonrakiler haber metni
 KARUSEL_MAX_METIN_SAYFA = 3   # başlık kartından sonra en fazla kaç metin sayfası (fazlası açıklamada kalır)
 FOTOLU_KAPAK = True           # kapakta telifsiz temsili fotoğraf (Pixabay, yoksa assets/sehir); bulunamazsa düz kart
+REELS = True                  # bazı haberleri kaydırmalı gönderi yerine stok videolu Reels olarak paylaş
+REELS_GUNLUK = 3              # 24 saatte en fazla kaç Reels
+REELS_ARALIGI_SAAT = 4        # iki Reels arasında en az bu kadar saat
+REELS_SAATLERI = (9, 22)      # Reels sadece bu saatlerde (izlenmenin yüksek olduğu saatler)

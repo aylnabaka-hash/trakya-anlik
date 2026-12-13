@@ -98,6 +98,55 @@ def gorsel_yukle(dosya: Path) -> str:
     return f"https://raw.githubusercontent.com/{repo}/{dal}/{yol}"
 
 
+VIDEO_SURUM = "reels-gecici"  # Reels videoları bu GitHub sürümüne (release) dosya olarak konur
+
+
+def _gh() -> tuple[str, dict]:
+    repo = os.environ.get("GITHUB_REPO") or _env("GITHUB_REPOSITORY")
+    return repo, {"Authorization": f"Bearer {_env('GITHUB_TOKEN')}", "Accept": "application/vnd.github+json"}
+
+
+def _video_surumu(repo: str, bas: dict) -> dict:
+    r = requests.get(f"https://api.github.com/repos/{repo}/releases/tags/{VIDEO_SURUM}", headers=bas, timeout=30)
+    if r.status_code == 200:
+        return r.json()
+    r = requests.post(f"https://api.github.com/repos/{repo}/releases", headers=bas, timeout=30,
+                      json={"tag_name": VIDEO_SURUM, "name": "Reels geçici dosyaları", "prerelease": True,
+                            "body": "Bot, Reels videolarını Instagram/Facebook indirsin diye buraya koyar; "
+                                    "2 günden eskiler otomatik silinir."})
+    if r.status_code not in (200, 201):
+        raise InstagramHatasi(f"GitHub sürüm oluşturma hatası {r.status_code}: {r.text[:300]}")
+    return r.json()
+
+
+def video_yukle(dosya: Path) -> str:
+    """Videoyu herkese açık adrese koyar. Git geçmişini şişirmesin diye depoya değil,
+    bir GitHub sürümüne (release) dosya olarak yüklenir; eskiler eski_videolari_sil ile silinir."""
+    repo, bas = _gh()
+    surum = _video_surumu(repo, bas)
+    r = requests.post(f"https://uploads.github.com/repos/{repo}/releases/{surum['id']}/assets",
+                      params={"name": dosya.name}, headers={**bas, "Content-Type": "video/mp4"},
+                      data=dosya.read_bytes(), timeout=180)
+    if r.status_code not in (200, 201):
+        raise InstagramHatasi(f"Video yükleme hatası {r.status_code}: {r.text[:300]}")
+    return r.json()["browser_download_url"]
+
+
+def eski_videolari_sil(gun: int = 2) -> None:
+    """Instagram/Facebook videoyu kendi sunucusuna kopyaladıktan sonra gerek kalmaz."""
+    try:
+        repo, bas = _gh()
+        r = requests.get(f"https://api.github.com/repos/{repo}/releases/tags/{VIDEO_SURUM}", headers=bas, timeout=30)
+        if r.status_code != 200:
+            return
+        sinir = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - gun * 86400))
+        for a in r.json().get("assets", []):
+            if a.get("created_at", "") < sinir:
+                requests.delete(a["url"], headers=bas, timeout=30)
+    except (InstagramHatasi, requests.RequestException) as e:
+        print(f"    ! eski videolar silinemedi: {e}")
+
+
 # ---------------------------------------------------------------------------
 # Paylaşım
 # ---------------------------------------------------------------------------
@@ -123,10 +172,10 @@ def caption_olustur(aciklama: str, hashtagler: list[str]) -> str:
     return f"{metin}\n\n{etiket_satiri}"
 
 
-def _hazir_bekle(kapsayici: str, token: str) -> None:
-    """Kapsayıcının işlenmesini bekler (Meta en fazla 5 dakika beklemeyi öneriyor)."""
+def _hazir_bekle(kapsayici: str, token: str, deneme: int = 30) -> None:
+    """Kapsayıcının işlenmesini bekler (görselde en fazla 5 dk; video için deneme artırılır)."""
     time.sleep(3)
-    for _ in range(30):
+    for _ in range(deneme):
         durum = _kontrol(requests.get(f"{_host()}/{kapsayici}",
                                       params={"fields": "status_code", "access_token": token},
                                       timeout=30)).get("status_code")
@@ -135,7 +184,7 @@ def _hazir_bekle(kapsayici: str, token: str) -> None:
         if durum in ("ERROR", "EXPIRED"):
             raise InstagramHatasi(f"Kapsayıcı durumu: {durum}")
         time.sleep(10)
-    raise InstagramHatasi("Kapsayıcı 5 dakikada hazır olmadı.")
+    raise InstagramHatasi(f"Kapsayıcı {deneme * 10 // 60} dakikada hazır olmadı.")
 
 
 def _son_gonderi_ayni_mi(ig_id: str, token: str, caption: str) -> str | None:
@@ -201,6 +250,16 @@ def paylas_karusel(gorsel_urller: list[str], caption: str) -> str:
                                   data={"media_type": "CAROUSEL", "children": ",".join(cocuklar),
                                         "caption": caption, "access_token": token}, timeout=60))
     _hazir_bekle(veri["id"], token)
+    return _yayinla(veri["id"], ig_id, token, caption)
+
+
+def paylas_reels(video_url: str, caption: str) -> str:
+    """Reels paylaşır (ana akışta da görünür), medya kimliğini döndürür."""
+    ig_id, token = _env("IG_USER_ID"), _env("IG_ACCESS_TOKEN")
+    veri = _kontrol(requests.post(f"{_host()}/{ig_id}/media",
+                                  data={"media_type": "REELS", "video_url": video_url, "caption": caption,
+                                        "share_to_feed": "true", "access_token": token}, timeout=60))
+    _hazir_bekle(veri["id"], token, deneme=60)  # video işleme 10 dakikaya kadar sürebilir
     return _yayinla(veri["id"], ig_id, token, caption)
 
 

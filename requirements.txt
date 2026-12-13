@@ -8,3 +8,4 @@ pydantic
 numpy
 scipy
 pillow
+imageio-ffmpeg
