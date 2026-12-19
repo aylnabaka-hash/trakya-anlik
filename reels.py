@@ -27,7 +27,6 @@ import config
 import muzik
 from card import (ARKA_UST, KATEGORI_RENK, LOGO_YOLU, MARKA_KIRMIZI, S, _metni_hazirla, _wrap, font,
                   tr_upper)
-from foto import bul as foto_bul
 
 W, H = 1080, 1920
 FPS = 30
@@ -279,6 +278,34 @@ def _calistir(komut: list[str]) -> None:
         raise RuntimeError("ffmpeg hatası: " + r.stderr.strip()[-600:])
 
 
+def marka_zemini(kategori: str, il: str, cikti: Path) -> Path:
+    """Fotoğraf yokken Reels arka planı: lacivert degrade, kategori renginde ışık, silik il adı."""
+    from PIL import Image, ImageDraw, ImageFilter
+    vurgu = card.KATEGORI_RENK.get(kategori, card.KATEGORI_RENK["diğer"])[0]
+    w, h = W, H
+    img = Image.new("RGB", (w, h), card.ARKA_UST)
+    d = ImageDraw.Draw(img)
+    for y in range(h):  # üstten alta hafif açılan lacivert
+        t = y / h
+        d.line([(0, y), (w, y)], fill=tuple(int(c * (1 - t) + c2 * t) for c, c2 in zip(card.ARKA_UST, (18, 36, 64))))
+    isik = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    di = ImageDraw.Draw(isik)
+    di.ellipse([-300, 450, 900, 1650], fill=(*vurgu, 90))
+    di.ellipse([500, -200, 1500, 800], fill=(*vurgu, 45))
+    isik = isik.filter(ImageFilter.GaussianBlur(220))
+    img = Image.alpha_composite(img.convert("RGBA"), isik)
+    yazi = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dy = ImageDraw.Draw(yazi)
+    f = card.font("black", 240)
+    ad = card.tr_upper(il or "TRAKYA")
+    for i, y in enumerate(range(380, h, 300)):
+        dy.text((-120 + (i % 2) * 180, y), f"{ad}  {ad}", font=f, fill=(255, 255, 255, 14))
+    img = Image.alpha_composite(img, yazi)
+    cikti.parent.mkdir(parents=True, exist_ok=True)
+    img.convert("RGB").save(cikti, "PNG")
+    return cikti
+
+
 def birlestir(arka: Path, video_mu: bool, katman1: Path, katman2: Path, ses: Path, cikti: Path) -> Path:
     if video_mu:
         giris = ["-stream_loop", "-1", "-i", str(arka)]
@@ -510,28 +537,16 @@ def uret(h: dict, p: dict, kok: Path, kullanilan: set[int] | None = None, stok_s
     if not stok_serbest:  # günlük stok Reels hakkı yoksa normal gönderiye dönülür
         raise RuntimeError("haber videosu kullanılamadı ve stok Reels sırası değil")
 
-    arka, video_mu, kredi, temsili = None, False, "", True
-    if h.get("foto_yerel") and Path(h["foto_yerel"]).exists():  # haberin kendi fotoğrafı stok videodan iyidir
-        arka, temsili, kredi = Path(h["foto_yerel"]), False, f"Fotoğraf: {h.get('foto_kaynak', '')}"
+    # Stok video/fotoğraf kullanılmaz: haberin kendi fotoğrafı, yoksa marka tasarımlı zemin.
+    video_mu, kredi = False, ""
+    if h.get("foto_yerel") and Path(h["foto_yerel"]).exists():
+        arka, kredi = Path(h["foto_yerel"]), f"Fotoğraf: {h.get('foto_kaynak', '')}"
     else:
-        try:
-            from datetime import datetime
-            haber = {"baslik": baslik, "kategori": kategori, "konum": konum, "ozet": p.get("aciklama", ""),
-                     "ay": card.AYLAR[datetime.now().month - 1].capitalize()}
-            arka = video_bul(sorgu, h["id"], kok.with_name(kok.name + "_stok.mp4"), haber, kullanilan)
-        except (requests.RequestException, ValueError) as e:
-            print(f"    ! Pixabay videoya ulaşılamadı: {e}")
-        if arka:
-            video_mu, kredi = True, "Pixabay"
-        else:
-            arka, kaynak = foto_bul(sorgu, h["il"], h["id"], kok.with_name(kok.name + "_foto.jpg"))
-            if not arka:
-                raise RuntimeError("ne stok video ne fotoğraf bulundu")
-            kredi = "Pixabay" if kaynak == "pixabay" else ""
-    print(f"    (Reels arka planı: {'stok video' if video_mu else 'fotoğraf'}{' · ' + kredi if kredi else ''})")
+        arka = marka_zemini(kategori, h["il"], kok.with_name(kok.name + "_zemin.png"))
+    print(f"    (Reels arka planı: {'haber fotoğrafı · ' + kredi if kredi else 'tasarım zemini'})")
 
-    k1 = baslik_katmani(baslik, kategori, konum, h["il"], "" if temsili else kredi,
-                        kok.with_name(kok.name + "_k1.png"), temsili=temsili)
+    k1 = baslik_katmani(baslik, kategori, konum, h["il"], kredi,
+                        kok.with_name(kok.name + "_k1.png"), temsili=False)
     k2 = metin_katmani(baslik, p.get("aciklama", ""), kategori, h["il"], kok.with_name(kok.name + "_k2.png"))
     ses = muzik.uret(kok.with_name(kok.name + "_muzik.wav"), sure=SURE, tohum=_secim(h["id"], 10_000))
     return birlestir(arka, video_mu, k1, k2, ses, kok.with_suffix(".mp4"))

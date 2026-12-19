@@ -20,7 +20,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 import config
 from card import fotolu_kart_uret, kart_uret, metin_sayfalari
-from foto import bul as foto_bul, haber_fotografi_indir
+from foto import haber_fotografi_indir
 from collector import DATA_DIR, collect, mark_seen
 
 OUT_DIR = Path(__file__).parent / "onizleme"
@@ -187,12 +187,7 @@ def kart_yap(h: dict, p: dict | None, stamp: str) -> list[Path]:
                 h["foto_yerel"], h["foto_kaynak"] = str(hf), site
         except Exception as e:
             print(f"    ! haber fotoğrafı alınamadı: {e}")
-    if config.FOTOLU_KAPAK and p and not foto:
-        try:
-            foto, kaynak = foto_bul(p.get("gorsel_arama", ""), h["il"], h["id"],
-                                    OUT_DIR / "foto" / f"{stamp}_{h['id']}.jpg")
-        except Exception as e:  # fotoğraf bulunamazsa düz kartla devam
-            print(f"    ! fotoğraf alınamadı: {e}")
+    # Stok/temsili fotoğraf kullanılmaz: haberin kendi fotoğrafı yoksa tasarım kartı çıkar.
     sayfalar: list[Path] = []
     if config.KARUSEL and p and p.get("aciklama"):
         try:
@@ -202,12 +197,8 @@ def kart_yap(h: dict, p: dict | None, stamp: str) -> list[Path]:
     alt = "Kaydır, haberin detayını oku" if sayfalar else "Haberin detayı açıklamada"
     if foto:
         try:
-            if kaynak == "haber":
-                kapak = fotolu_kart_uret(baslik, kategori, konum, h["il"], foto, kok.with_suffix(".jpg"),
-                                         alt_yazi=alt, temsili=False, kredi=f"Fotoğraf: {h['foto_kaynak']}")
-            else:
-                kapak = fotolu_kart_uret(baslik, kategori, konum, h["il"], foto, kok.with_suffix(".jpg"),
-                                         alt_yazi=alt)  # görselde sadece "Temsili görsel" yazar
+            kapak = fotolu_kart_uret(baslik, kategori, konum, h["il"], foto, kok.with_suffix(".jpg"),
+                                     alt_yazi=alt, temsili=False, kredi=f"Fotoğraf: {h['foto_kaynak']}")
             print(f"    (kapak fotoğrafı: {kaynak})")
             return [kapak, *sayfalar]
         except Exception as e:
