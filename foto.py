@@ -67,3 +67,84 @@ def bul(sorgu: str, il: str, anahtar: str, hedef: Path) -> tuple[Path | None, st
         print(f"    ! Pixabay'e ulaşılamadı: {e}")
     p = sehir(il, anahtar)
     return (p, "sehir") if p else (None, "")
+
+
+# ---------------------------------------------------------------------------
+# Haberin kendi fotoğrafı (sadece izin veren yerel siteler: config.IZINLI_SITELER)
+# ---------------------------------------------------------------------------
+def logo_kontrol(resimler: list[bytes], kaynak: str, tur: str = "fotoğraf") -> tuple[bool, str]:
+    """(kullanılabilir mi, gerekçe). Ajans/TV/başka sayfa logosu, hassas görüntü veya haber fotoğrafı
+    olmayan grafik varsa kullanılmaz. Kontrol yapılamazsa da kullanılmaz."""
+    if not resimler or not os.environ.get("GEMINI_API_KEY"):
+        return False, "kontrol yapılamadı"
+    try:
+        from google.genai import types
+        from pydantic import BaseModel, Field
+
+        from rewriter import _gemini
+
+        class Kontrol(BaseModel):
+            baska_logo_var: bool = Field(description="Haber ajansı, TV kanalı, başka bir haber sitesi, resmi kurum "
+                                                     "veya sosyal medya sayfasına ait logo/filigran var mı")
+            hangisi: str = Field(description="Varsa logonun sahibi (ör. İHA, DHA, AA, Show TV, @sayfa); yoksa boş")
+            uygunsuz: bool = Field(description="Kan, ceset, açıkça seçilen yaralı ya da şiddet anı var mı")
+            haber_fotografi_degil: bool = Field(description="Görselin ana konusu bir logo, amblem, arma, rozet, "
+                                                            "afiş, yazılı grafik, ikon, harita, şablon/varsayılan "
+                                                            "görsel veya ekran görüntüsü mü (yani olay yerinde çekilmiş "
+                                                            "gerçek bir fotoğraf değil mi)")
+
+        icerik: list = [f"Bu {tur} {kaynak} sitesindeki bir haberden. {kaynak} sitesinin kendi logosu sorun değil; "
+                        "başka kurumların logosunu/filigranını ara."]
+        for r in resimler:
+            icerik.append(types.Part.from_bytes(data=r, mime_type="image/jpeg"))
+        sistem = ("Görselin köşelerindeki logo ve filigranları dikkatle incele. İHA, DHA, AA, ANKA, "
+                  "TV kanalı logoları, 'foto:' yazıları, başka haber siteleri ya da @kullanıcı filigranları "
+                  "'başka logo' sayılır. Görselin büyük kısmını bir kurum amblemi/arması (ör. polis, jandarma, "
+                  "belediye logosu) kaplıyorsa bu bir haber fotoğrafı değildir.")
+        r = _gemini(sistem, icerik, Kontrol, 0.0)
+        if r.baska_logo_var:
+            return False, f"başka kurum logosu var ({r.hangisi or 'belirsiz'})"
+        if r.uygunsuz:
+            return False, "hassas/uygunsuz görüntü"
+        if r.haber_fotografi_degil:
+            return False, "gerçek haber fotoğrafı değil"
+        return True, "logo yok"
+    except Exception as e:
+        return False, f"kontrol yapılamadı: {e}"
+
+
+def haber_fotografi_indir(adres: str, sayfa_url: str, hedef: Path) -> tuple[Path | None, str]:
+    """İzinli sitenin haber fotoğrafını indirir ve kontrol eder. (yol, kaynak adı) ya da (None, "")."""
+    import io
+    from urllib.parse import urlparse
+
+    from PIL import Image
+
+    import config
+    alan = urlparse(sayfa_url or "").netloc.lower().removeprefix("www.")
+    kaynak = config.IZINLI_SITELER.get(alan)
+    if not (getattr(config, "HABER_FOTOGRAFI", False) and adres and kaynak):
+        return None, ""
+    try:
+        r = requests.get(adres, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+    except requests.RequestException as e:
+        print(f"    ! haber fotoğrafı indirilemedi: {e}")
+        return None, ""
+    if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
+        return None, ""
+    try:
+        img = Image.open(io.BytesIO(r.content)).convert("RGB")
+    except Exception:
+        return None, ""
+    if img.width < 700 or img.height < 400:
+        print(f"    (haber fotoğrafı çok küçük: {img.width}x{img.height})")
+        return None, ""
+    kucuk = io.BytesIO()
+    img.copy().resize((min(1024, img.width), int(min(1024, img.width) * img.height / img.width))).save(kucuk, "JPEG", quality=85)
+    uygun, neden = logo_kontrol([kucuk.getvalue()], kaynak)
+    print(f"    (haber fotoğrafı kontrolü: {neden})")
+    if not uygun:
+        return None, ""
+    hedef.parent.mkdir(parents=True, exist_ok=True)
+    img.save(hedef, "JPEG", quality=92)
+    return hedef, kaynak

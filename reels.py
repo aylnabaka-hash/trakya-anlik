@@ -171,13 +171,14 @@ def video_bul(sorgu: str, anahtar: str, hedef: Path, haber: dict | None = None,
 # ---------------------------------------------------------------------------
 # Katmanlar (saydam PNG)
 # ---------------------------------------------------------------------------
-def baslik_katmani(baslik: str, kategori: str, konum: str, il: str, kredi: str, cikti: Path) -> Path:
+def baslik_katmani(baslik: str, kategori: str, konum: str, il: str, kredi: str, cikti: Path,
+                   temsili: bool = True) -> Path:
     """Kapak kartının 9:16, saydam, fotoğrafsız hâli (videonun üstüne konur)."""
     eski = card.H
     card.H = H
     try:
         return card.fotolu_kart_uret(baslik, kategori, konum, il, None, cikti, alt_yazi="",
-                                     kredi=kredi, guvenli_alt=GUVENLI_ALT - 60)
+                                     kredi=kredi, temsili=temsili, guvenli_alt=GUVENLI_ALT - 60)
     finally:
         card.H = eski
 
@@ -362,37 +363,9 @@ def _kareler(dosya: Path, sure: float, adet: int = 3) -> list[bytes]:
 
 
 def ajans_kontrol(kareler: list[bytes], kaynak: str) -> tuple[bool, str]:
-    """(kullanılabilir mi, gerekçe). Haber ajansı / TV kanalı / başka sayfa logosu varsa kullanılmaz.
-    Kontrol yapılamazsa da kullanılmaz (emin olmadan başkasının görüntüsünü yayınlamayalım)."""
-    if not kareler or not os.environ.get("GEMINI_API_KEY"):
-        return False, "kontrol yapılamadı"
-    try:
-        from google.genai import types
-        from pydantic import BaseModel, Field
-
-        from rewriter import _gemini
-
-        class Logo(BaseModel):
-            baska_logo_var: bool = Field(description="Görüntüde haber ajansı, TV kanalı, başka bir haber sitesi "
-                                                     "veya sosyal medya sayfasına ait logo/filigran var mı")
-            hangisi: str = Field(description="Varsa logonun sahibi (ör. İHA, DHA, AA, Show TV, @sayfa); yoksa boş")
-            uygunsuz: bool = Field(description="Kan, ceset, açıkça seçilen yaralı ya da şiddet anı var mı")
-
-        icerik: list = [f"Bu kareler {kaynak} sitesindeki bir haber videosundan. {kaynak} sitesinin kendi logosu "
-                        "sorun değil; başka kurumların logosunu/filigranını ara."]
-        for k in kareler:
-            icerik.append(types.Part.from_bytes(data=k, mime_type="image/jpeg"))
-        sistem = ("Video karelerinde köşelerdeki logo ve filigranları dikkatle incele. İHA, DHA, AA, ANKA, "
-                  "TV kanalı logoları, 'muhabir', başka haber siteleri ya da @kullanıcı filigranları "
-                  "'başka logo' sayılır. Belediye/valilik gibi resmi kurum logoları da başka logo sayılır.")
-        r = _gemini(sistem, icerik, Logo, 0.0)
-        if r.baska_logo_var:
-            return False, f"başka kurum logosu var ({r.hangisi or 'belirsiz'})"
-        if r.uygunsuz:
-            return False, "hassas/uygunsuz görüntü"
-        return True, "logo yok"
-    except Exception as e:
-        return False, f"kontrol yapılamadı: {e}"
+    """Video karelerinde başka kurum logosu / hassas görüntü var mı (foto.logo_kontrol)."""
+    from foto import logo_kontrol
+    return logo_kontrol(kareler, kaynak, "video karesi")
 
 
 def kaynak_katmani(baslik: str, kategori: str, konum: str, kaynak: str, kutu: tuple[int, int, int, int],
@@ -537,24 +510,28 @@ def uret(h: dict, p: dict, kok: Path, kullanilan: set[int] | None = None, stok_s
     if not stok_serbest:  # günlük stok Reels hakkı yoksa normal gönderiye dönülür
         raise RuntimeError("haber videosu kullanılamadı ve stok Reels sırası değil")
 
-    arka, video_mu, kredi = None, False, ""
-    try:
-        from datetime import datetime
-        haber = {"baslik": baslik, "kategori": kategori, "konum": konum, "ozet": p.get("aciklama", ""),
-                 "ay": card.AYLAR[datetime.now().month - 1].capitalize()}
-        arka = video_bul(sorgu, h["id"], kok.with_name(kok.name + "_stok.mp4"), haber, kullanilan)
-    except (requests.RequestException, ValueError) as e:
-        print(f"    ! Pixabay videoya ulaşılamadı: {e}")
-    if arka:
-        video_mu, kredi = True, "Pixabay"
+    arka, video_mu, kredi, temsili = None, False, "", True
+    if h.get("foto_yerel") and Path(h["foto_yerel"]).exists():  # haberin kendi fotoğrafı stok videodan iyidir
+        arka, temsili, kredi = Path(h["foto_yerel"]), False, f"Fotoğraf: {h.get('foto_kaynak', '')}"
     else:
-        arka, kaynak = foto_bul(sorgu, h["il"], h["id"], kok.with_name(kok.name + "_foto.jpg"))
-        if not arka:
-            raise RuntimeError("ne stok video ne fotoğraf bulundu")
-        kredi = "Pixabay" if kaynak == "pixabay" else ""
+        try:
+            from datetime import datetime
+            haber = {"baslik": baslik, "kategori": kategori, "konum": konum, "ozet": p.get("aciklama", ""),
+                     "ay": card.AYLAR[datetime.now().month - 1].capitalize()}
+            arka = video_bul(sorgu, h["id"], kok.with_name(kok.name + "_stok.mp4"), haber, kullanilan)
+        except (requests.RequestException, ValueError) as e:
+            print(f"    ! Pixabay videoya ulaşılamadı: {e}")
+        if arka:
+            video_mu, kredi = True, "Pixabay"
+        else:
+            arka, kaynak = foto_bul(sorgu, h["il"], h["id"], kok.with_name(kok.name + "_foto.jpg"))
+            if not arka:
+                raise RuntimeError("ne stok video ne fotoğraf bulundu")
+            kredi = "Pixabay" if kaynak == "pixabay" else ""
     print(f"    (Reels arka planı: {'stok video' if video_mu else 'fotoğraf'}{' · ' + kredi if kredi else ''})")
 
-    k1 = baslik_katmani(baslik, kategori, konum, h["il"], "", kok.with_name(kok.name + "_k1.png"))
+    k1 = baslik_katmani(baslik, kategori, konum, h["il"], "" if temsili else kredi,
+                        kok.with_name(kok.name + "_k1.png"), temsili=temsili)
     k2 = metin_katmani(baslik, p.get("aciklama", ""), kategori, h["il"], kok.with_name(kok.name + "_k2.png"))
     ses = muzik.uret(kok.with_name(kok.name + "_muzik.wav"), sure=SURE, tohum=_secim(h["id"], 10_000))
     return birlestir(arka, video_mu, k1, k2, ses, kok.with_suffix(".mp4"))

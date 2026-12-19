@@ -461,6 +461,9 @@ def fotolu_kart_uret(baslik: str, kategori: str, konum: str, il: str, foto: Path
         d.text(((W - 64) * S, 140 * S), "TEMSİLİ GÖRSEL" + (f" · {kredi.upper()}" if kredi else ""),
                font=font("semibold", 18),
                fill=(255, 255, 255, 170), anchor="rt")
+    elif kredi:  # haberin kendi fotoğrafı: kaynağı yaz (ör. "Fotoğraf: corluhaber.com.tr")
+        d.text(((W - 64) * S, 140 * S), kredi, font=font("semibold", 20),
+               fill=(255, 255, 255, 200), anchor="rt")
 
     # --- Başlık bloğu (alttan yukarı yerleşir)
     x0 = 136

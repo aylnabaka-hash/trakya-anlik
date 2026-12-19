@@ -88,6 +88,7 @@ class Haber:
     il: str = ""           # tahmin edilen il
     id: str = field(default="")
     video: str = ""        # izinli yerel siteden haberin kendi videosu (doğrudan mp4/m3u8 adresi)
+    foto: str = ""         # izinli yerel siteden haberin kendi fotoğrafı (og:image)
 
     def __post_init__(self):
         if not self.id:
@@ -207,8 +208,9 @@ def resolve_and_extract(h: Haber) -> bool:
     h.text = text[:6000]
     try:
         h.video = haber_videosu(html, h.url) or ""
+        h.foto = haber_fotografi(html, h.url) or ""
     except Exception:
-        h.video = ""
+        h.video = h.video or ""
     return True
 
 
@@ -304,3 +306,24 @@ def mark_seen(items: list[Haber]) -> None:
 if __name__ == "__main__":
     for h in collect(limit=5):
         print(json.dumps(asdict(h), ensure_ascii=False)[:300])
+
+
+_FOTO_ADRES = re.compile(
+    r"""(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["']\s+content=["']([^"']+)["']"""
+    r"""|content=["']([^"']+)["']\s+(?:property|name)=["'](?:og:image|twitter:image)["']""", re.I)
+
+
+def haber_fotografi(html: str, url: str) -> str | None:
+    """Haberin ana fotoğrafı (og:image); sadece config.IZINLI_SITELER için. Site logosu/varsayılan görsel elenir."""
+    from urllib.parse import urljoin, urlparse
+    alan = urlparse(url).netloc.lower().removeprefix("www.")
+    if not html or alan not in config.IZINLI_SITELER:
+        return None
+    for m in _FOTO_ADRES.finditer(html):
+        adres = urljoin(url, (m.group(1) or m.group(2)).strip())
+        kucuk = adres.lower()
+        if urlparse(adres).scheme not in ("http", "https") or any(
+                k in kucuk for k in ("logo", "default", "placeholder", "noimage", "no-image", "favicon")):
+            continue
+        return adres
+    return None
