@@ -128,3 +128,8 @@ IZINLI_SITELER = {
 VIDEO_IZINLI_SITELER = IZINLI_SITELER  # eski ad
 HABER_FOTOGRAFI = True        # izinli sitelerde haberin kendi fotoğrafını kapakta kullan
 KAYNAK_VIDEO_MAX_SN = 60      # haber videosunun en fazla bu kadar saniyesi kullanılır
+
+# "Trakya'yı Keşfet" serisi (assets/kesfet.json): bölgenin tarihi/doğal güzellikleri, Reels
+KESFET = True
+KESFET_GUNLERI = (2, 5)       # haftanın hangi günleri (0=Pazartesi ... 6=Pazar): Çarşamba ve Cumartesi
+KESFET_SAATLERI = (12, 20)    # bu saatler arasında, o gün bir kez

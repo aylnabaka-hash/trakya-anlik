@@ -1,0 +1,108 @@
+[
+ {
+  "id": "selimiye",
+  "konu": "Selimiye Camii",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/selimiyekisa.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Selimiye Camii"
+ },
+ {
+  "id": "uc-serefeli",
+  "konu": "Üç Şerefeli Camii",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/uc_serefeli.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Üç Şerefeli Cami"
+ },
+ {
+  "id": "eski-cami",
+  "konu": "Edirne Eski Camii",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/eski_cami.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Eski Cami"
+ },
+ {
+  "id": "muradiye",
+  "konu": "Muradiye Camii ve Mevlevihanesi",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/muradiye_cami.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Muradiye Camii (Edirne)"
+ },
+ {
+  "id": "darulhadis",
+  "konu": "Darülhadis Camii",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/darulhadis_cami.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Darülhadis Camii"
+ },
+ {
+  "id": "bayezid",
+  "konu": "II. Bayezid Külliyesi Sağlık Müzesi",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/beyazid_kulliyesi2.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Sultan II. Bayezid Külliyesi Sağlık Müzesi"
+ },
+ {
+  "id": "karaagac",
+  "konu": "Karaağaç Tren İstasyonu",
+  "yer": "Karaağaç, Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/karaagactren-istasyonu.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Karaağaç Garı"
+ },
+ {
+  "id": "hasan-sezai",
+  "konu": "Hasan Sezai Hazretleri Türbesi",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "video": "https://www.edirne.gov.tr/kurumlar/edirne.gov.tr/Video/hasan_sezai.mp4",
+  "kaynak": "Edirne Valiliği",
+  "viki": "Hasan Sezai Gülşenî"
+ },
+ {
+  "id": "marmaraereglisi",
+  "konu": "Marmaraereğlisi",
+  "yer": "Marmaraereğlisi, Tekirdağ",
+  "il": "Tekirdağ",
+  "video": "https://www.marmaraereglisi.bel.tr/uploads/docs/marmaraereglisi-tanitim-videosu.mp4",
+  "kaynak": "Marmaraereğlisi Belediyesi",
+  "viki": "Marmaraereğlisi"
+ },
+ {
+  "id": "suleymanpasa-sahil",
+  "konu": "Süleymanpaşa Sahili",
+  "yer": "Süleymanpaşa, Tekirdağ",
+  "il": "Tekirdağ",
+  "fotolar": [
+   "assets/sehir/tekirdag_1.jpg",
+   "assets/sehir/tekirdag_2.jpg",
+   "assets/sehir/tekirdag_3.jpg",
+   "assets/sehir/tekirdag_4.jpg"
+  ],
+  "kaynak": "",
+  "viki": "Süleymanpaşa"
+ },
+ {
+  "id": "meric-koprusu",
+  "konu": "Meriç Nehri ve tarihi demiryolu köprüsü",
+  "yer": "Edirne",
+  "il": "Edirne",
+  "fotolar": [
+   "assets/sehir/edirne_2.jpg"
+  ],
+  "kaynak": "",
+  "viki": "Meriç"
+ }
+]

@@ -114,6 +114,64 @@ def reels_sirasi(mod: str) -> bool:
     return not reels or (simdi - max(reels)) >= timedelta(hours=config.REELS_ARALIGI_SAAT)
 
 
+def kesfet_sirasi() -> bool:
+    """Bugün Keşfet günü mü, saat uygun mu, bugün daha önce paylaşılmamış mı?"""
+    if not getattr(config, "KESFET", False):
+        return False
+    simdi = datetime.now(TR)
+    bas, bit = config.KESFET_SAATLERI
+    if simdi.weekday() not in config.KESFET_GUNLERI or not (bas <= simdi.hour < bit):
+        return False
+    bugun = simdi.date().isoformat()
+    return not any(k.get("kesfet") and k["at"][:10] == bugun for k in _log_oku())
+
+
+def kesfet_paylas(stamp: str, ig_acik: bool, fb_acik: bool) -> bool:
+    """Trakya'yı Keşfet Reels'ini hazırlayıp paylaşır. Paylaşıldıysa True."""
+    import facebook
+    import instagram
+    import kesfet
+    log = _log_oku()
+    kullanilan = [k["kesfet"] for k in sorted(log, key=lambda k: k["at"]) if k.get("kesfet")]
+    denenen: list[str] = []
+    for _ in range(3):  # bir konu olmazsa (kaynak/video sorunu) sıradakini dene
+        konu = kesfet.sec(kullanilan + denenen)
+        if konu["id"] in denenen:
+            break
+        denenen.append(konu["id"])
+        print(f"\nTrakya'yı Keşfet: {konu['konu']}")
+        try:
+            ic = kesfet.icerik_yaz(konu)
+            video = kesfet.uret(konu, ic, OUT_DIR / "kesfet" / f"{stamp}_{konu['id']}")
+            url = instagram.video_yukle(video)
+        except Exception as e:
+            print(f"  ! hazırlanamadı: {e}")
+            continue
+        caption = kesfet.caption(konu, ic)
+        kayit = {"at": datetime.now(TR).isoformat(), "id": f"kesfet-{konu['id']}", "baslik": ic.baslik,
+                 "acil": False, "ek": False, "kesfet": konu["id"], "reels": True}
+        if ig_acik:
+            try:
+                kayit["medya"] = instagram.paylas_reels(url, caption)
+                print(f"  → Instagram'da yayınlandı (medya {kayit['medya']})")
+            except Exception as e:
+                print(f"  ! Instagram hatası: {e}")
+                if getattr(e, "yayinlanmis_olabilir", False):
+                    kayit["medya"] = "belirsiz"
+        if fb_acik:
+            try:
+                kayit["fb_post"] = facebook.paylas_video(url, caption)
+                print(f"  → Facebook'ta yayınlandı (gönderi {kayit['fb_post']})")
+            except Exception as e:
+                print(f"  ! Facebook hatası: {e}")
+        if "medya" in kayit or "fb_post" in kayit:
+            log.append(kayit)
+            _log_yaz(log)
+            return True
+        return False  # video hazırdı ama paylaşılamadı: aynı çalışmada tekrar deneme
+    return False
+
+
 def kart_yap(h: dict, p: dict | None, stamp: str) -> list[Path]:
     """Başlık kartı + (karusel açıksa) haber metni sayfaları. İlk öğe her zaman başlık kartıdır."""
     baslik = p["gorsel_basligi"] if p else h["title"]
@@ -205,6 +263,15 @@ def main() -> None:
             kontrol_edilen = _acil_kontrol_oku()
             on_filtre = lambda h: h.id not in kontrol_edilen and acil_aday(f"{h.title} {h.summary}")
         hedef = config.CALISMA_BASINA_PAYLASIM
+
+    if args.paylas and mod == "normal" and not args.sadece_topla and kesfet_sirasi():
+        import facebook
+        import instagram  # .env dosyasını da yükler
+        ig_k = bool(os.environ.get("IG_USER_ID") and os.environ.get("IG_ACCESS_TOKEN"))
+        fb_k = facebook.aktif_mi()
+        if (ig_k or fb_k) and os.environ.get("GEMINI_API_KEY") and kesfet_paylas(stamp, ig_k, fb_k):
+            print("Bu çalışmada Trakya'yı Keşfet paylaşıldı; haberler sonraki çalışmaya kaldı.")
+            return
 
     print("Haberler toplanıyor...")
     adet = min(args.adet, config.ACIL_MODU_ADET) if mod == "acil" else args.adet
