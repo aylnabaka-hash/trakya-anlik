@@ -87,6 +87,7 @@ class Haber:
     text: str = ""         # tam metin
     il: str = ""           # tahmin edilen il
     id: str = field(default="")
+    video: str = ""        # izinli yerel siteden haberin kendi videosu (doğrudan mp4/m3u8 adresi)
 
     def __post_init__(self):
         if not self.id:
@@ -204,7 +205,30 @@ def resolve_and_extract(h: Haber) -> bool:
     if not text or len(text) < 200:
         return False
     h.text = text[:6000]
+    try:
+        h.video = haber_videosu(html, h.url) or ""
+    except Exception:
+        h.video = ""
     return True
+
+
+_VIDEO_ADRES = re.compile(
+    r"""(?:contentUrl"\s*:\s*"|og:video(?::secure_url|:url)?"\s+content="|<source[^>]+src="|<video[^>]+src="|data-src=")"""
+    r"""([^"'\s<>]+?\.(?:mp4|m3u8)(?:\?[^"'\s<>]*)?)""", re.I)
+
+
+def haber_videosu(html: str, url: str) -> str | None:
+    """Haber sayfasındaki videonun doğrudan adresi; sadece config.VIDEO_IZINLI_SITELER için.
+    YouTube'a gömülü videolar indirilmez (YouTube kuralları)."""
+    from urllib.parse import urljoin, urlparse
+    alan = urlparse(url).netloc.lower().removeprefix("www.")
+    if not html or alan not in config.VIDEO_IZINLI_SITELER:
+        return None
+    for m in _VIDEO_ADRES.finditer(html):
+        adres = urljoin(url, m.group(1).replace("\\/", "/"))
+        if urlparse(adres).scheme in ("http", "https"):
+            return adres
+    return None
 
 
 CONTENT_SIM_THRESHOLD = 0.40  # ölçüm: aynı olay 0.49-0.81, farklı haberler <= 0.27

@@ -258,12 +258,13 @@ def main() -> None:
                 continue
             if args.paylas:
                 video_url = None
-                if p.uygun and reels_sirasi(mod):
+                kendi_video = bool(s["haber"].get("video")) and mod in ("normal", "acil")
+                if p.uygun and (reels_sirasi(mod) or kendi_video):
                     try:
                         import reels
                         kullanilan = {k["video_id"] for k in log if k.get("video_id")}  # son 30 günde kullanılanlar
                         video = reels.uret(s["haber"], s["paylasim"], OUT_DIR / "reels" / f"{stamp}_{h.id}",
-                                           kullanilan)
+                                           kullanilan, stok_serbest=reels_sirasi(mod))
                         video_url = instagram.video_yukle(video)
                         print(f"    (Reels videosu hazır: {video.name})")
                     except Exception as e:  # video olmazsa normal kaydırmalı gönderiyle devam
@@ -280,7 +281,10 @@ def main() -> None:
                             break  # metin sayfası yüklenemezse eldekilerle devam
                     url = urller[0] if urller else None
                     if url:
-                        caption = caption_olustur(p.aciklama, p.hashtagler)
+                        aciklama = p.aciklama
+                        if video_url and reels.son_kaynak:  # haberin kendi videosu: kaynağı yaz
+                            aciklama = aciklama.rstrip() + f"\n\n📹 Görüntü: {reels.son_kaynak}"
+                        caption = caption_olustur(aciklama, p.hashtagler)
                         kayit = {"at": datetime.now(TR).isoformat(), "id": h.id, "baslik": p.gorsel_basligi,
                                  "acil": p.acil, "ek": mod == "acil"}
                         hatalar = []
@@ -288,6 +292,8 @@ def main() -> None:
                             kayit["reels"] = s["reels"] = True
                             if reels.son_video_id:
                                 kayit["video_id"] = reels.son_video_id
+                            if reels.son_kaynak:
+                                kayit["video_kaynak"] = s["haber"].get("video")
                         if ig_acik:
                             try:
                                 kayit["medya"] = s["instagram_id"] = _video_ya_da_gorsel(

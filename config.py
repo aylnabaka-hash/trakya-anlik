@@ -113,3 +113,16 @@ REELS = True                  # bazı haberleri kaydırmalı gönderi yerine sto
 REELS_GUNLUK = 3              # 24 saatte en fazla kaç Reels
 REELS_ARALIGI_SAAT = 4        # iki Reels arasında en az bu kadar saat
 REELS_SAATLERI = (9, 22)      # Reels sadece bu saatlerde (izlenmenin yüksek olduğu saatler)
+
+# Haberin kendi videosunu kullanmak için izin veren yerel siteler (alan adı -> kaynak satırında yazacak ad).
+# Bu sitelerdeki haberde video varsa stok video yerine o kullanılır, Reels'te "Görüntü: ..." yazılır.
+# Videoda haber ajansı logosu (İHA, DHA, AA...) varsa kullanılmaz: o görüntünün hakkı ajansındır.
+VIDEO_IZINLI_SITELER = {
+    "tekirdagyenihaber.com": "tekirdagyenihaber.com",
+    "corluhaber.com.tr": "corluhaber.com.tr",
+    "cerkezkoyhaber.com.tr": "cerkezkoyhaber.com.tr",
+    "babaeskisozgazetesi.com": "babaeskisozgazetesi.com",
+    "muratlihizmetgazetesi.com": "muratlihizmetgazetesi.com",
+    "tekirdagkenthaber.com": "tekirdagkenthaber.com",
+}
+KAYNAK_VIDEO_MAX_SN = 60      # haber videosunun en fazla bu kadar saniyesi kullanılır
