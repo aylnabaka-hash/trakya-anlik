@@ -110,9 +110,9 @@ KARUSEL = True                # gönderiyi kaydırmalı paylaş: 1. görsel baş
 KARUSEL_MAX_METIN_SAYFA = 3   # başlık kartından sonra en fazla kaç metin sayfası (fazlası açıklamada kalır)
 FOTOLU_KAPAK = True           # kapakta telifsiz temsili fotoğraf (Pixabay, yoksa assets/sehir); bulunamazsa düz kart
 REELS = True                  # bazı haberleri kaydırmalı gönderi yerine stok videolu Reels olarak paylaş
-REELS_GUNLUK = 3              # 24 saatte en fazla kaç Reels
-REELS_ARALIGI_SAAT = 4        # iki Reels arasında en az bu kadar saat
-REELS_SAATLERI = (9, 22)      # Reels sadece bu saatlerde (izlenmenin yüksek olduğu saatler)
+REELS_GUNLUK = 15             # 24 saatte en fazla kaç Reels (normal gönderilerin hepsi Reels olabilir)
+REELS_ARALIGI_SAAT = 0        # iki Reels arasında en az bu kadar saat (0 = sınır yok)
+REELS_SAATLERI = (7, 24)      # Reels paylaşılabilecek saatler (normal paylaşım saatleriyle aynı)
 
 # Haberin kendi fotoğrafını ve videosunu kullanmak için izin veren yerel siteler (alan adı -> kaynak satırında yazacak ad).
 # Bu sitelerdeki haberde video varsa stok video yerine o kullanılır, Reels'te "Görüntü: ..." yazılır.
