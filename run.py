@@ -270,6 +270,8 @@ def main() -> None:
     if not haberler:
         print("Yeni haber bulunamadı.")
         return
+    if mod == "normal":  # kendi videosu/fotoğrafı olan haber önce (görselsiz tasarım kartı en sona)
+        haberler.sort(key=lambda h: 0 if h.video else 1 if h.foto else 2)
 
     sonuc: list[dict] = []
     if args.sadece_topla:
