@@ -124,6 +124,21 @@ IZINLI_SITELER = {
     "babaeskisozgazetesi.com": "babaeskisozgazetesi.com",
     "muratlihizmetgazetesi.com": "muratlihizmetgazetesi.com",
     "tekirdagkenthaber.com": "tekirdagkenthaber.com",
+    # 2026-12-20: kullanıcının izin aldığını bildirdiği diğer Trakya yerel siteleri
+    "edirneahval.com": "edirneahval.com",
+    "edirnesonhaber.com": "edirnesonhaber.com",
+    "edirnehaber.org": "edirnehaber.org",
+    "edirnetv.com": "edirnetv.com",
+    "kesanpostasi.com": "kesanpostasi.com",
+    "alternatifgazetesi.com": "alternatifgazetesi.com",
+    "yesilyurtgazete.com": "yesilyurtgazete.com",
+    "ehamedya.com.tr": "ehamedya.com.tr",
+    "saraymedya.com": "saraymedya.com",
+    "kapakligazetesi.com.tr": "kapakligazetesi.com.tr",
+    "corludahaber.com": "corludahaber.com",
+    "cerkezkoy.com.tr": "cerkezkoy.com.tr",
+    "trakyagazetesi.com.tr": "trakyagazetesi.com.tr",
+    "batiekspres.com": "batiekspres.com",
 }
 VIDEO_IZINLI_SITELER = IZINLI_SITELER  # eski ad
 HABER_FOTOGRAFI = True        # izinli sitelerde haberin kendi fotoğrafını kapakta kullan
